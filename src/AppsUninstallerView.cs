@@ -355,21 +355,44 @@ public partial class MainWindow
 
         var selectedMap = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         var btnRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
-        btnRow.Children.Add(MakePrimaryButton("broom", "Revisar e Aplicar Selecionados", () =>
+        btnRow.Children.Add(MakePrimaryButton("broom", "Iniciar Debloat Interativo (Passo a Passo)", () =>
         {
             var keys = Rules.Filter(selectedMap.Where(kv => kv.Value).Select(kv => kv.Key));
-            if (keys.Length == 0) { Notify("Selecione pelo menos um item."); return; }
+            if (keys.Length == 0) { Notify("Selecione pelo menos um item para revisar no assistente."); return; }
             string batchId = "debloat-" + DateTime.UtcNow.ToString("HHmmss");
             int seq = 0;
-            var steps = keys.Select(k => new BatchStep
+
+            var wizardItems = keys.Select(k =>
             {
-                Id = k,
-                Name = (Apps.ContainsKey(k) ? "Remover app • " + Apps[k] : "Desativar • " + Options[k]),
-                Work = () => Engine.Change(k, "0", Apps.ContainsKey(k) ? "Remover app • " + Apps[k] : "Desativar • " + Options[k], batchId, ++seq)
+                bool isApp = Apps.ContainsKey(k);
+                string title = isApp ? Apps[k] : Options[k];
+                string desc = isApp
+                    ? (AppDescriptions.TryGetValue(k, out var d) ? d : "Aplicativo opcional pré-instalado do Windows.")
+                    : "Preferência de sugestões e anúncios na conta atual do Windows (HKCU).";
+                string tip = isApp
+                    ? $"Remove apenas o aplicativo opcional '{title}' da sua conta. Você pode reinstalá-lo quando quiser na Microsoft Store. Nenhum componente essencial do sistema é afetado."
+                    : $"Desativa '{title}' apenas na sua conta de usuário (HKCU). 100% reversível em 1 clique na aba Histórico do Ignite Pro.";
+
+                return new DebloatWizardItem
+                {
+                    Key = k,
+                    Name = title,
+                    KindLabel = isApp ? "App UWP Opcional" : "Preferência HKCU",
+                    IconKey = isApp ? "broom" : "settings",
+                    Description = desc,
+                    VisualGuideTip = tip,
+                    ExecuteWork = () => Engine.Change(k, "0", (isApp ? "Remover app • " : "Desativar • ") + title, batchId, ++seq)
+                };
             }).ToList();
-            if (AskConfirm("Aplicar estas alterações?\n\n" + string.Join("\n", steps.Select(x => "• " + x.Name))))
-                RunBatchTasks(steps);
-        }, capsule: _theme == AppTheme.Gamer, height: 32, fontSize: 12));
+
+            var dlg = new DebloatWizardWindow(this, _pal, wizardItems);
+            dlg.ShowDialog();
+            if (dlg.AnyApplied)
+            {
+                _cachedInstalledApps = null;
+                BuildShellAndDraw();
+            }
+        }, capsule: _theme == AppTheme.Gamer, height: 34, fontSize: 12));
         var saveBtn = MakeSecondaryButton("Salvar Perfil", () =>
         {
             var ids = Rules.Filter(selectedMap.Where(kv => kv.Value).Select(kv => kv.Key));

@@ -20,10 +20,10 @@ using Forms = System.Windows.Forms;
 using static Engine;
 using static Rules;
 
-[assembly: System.Reflection.AssemblyVersion("7.0.3.8")]
-[assembly: System.Reflection.AssemblyFileVersion("7.0.3.8")]
+[assembly: System.Reflection.AssemblyVersion("7.0.3.9")]
+[assembly: System.Reflection.AssemblyFileVersion("7.0.3.9")]
 [assembly: System.Reflection.AssemblyProduct("Ignite Pro")]
-[assembly: System.Reflection.AssemblyTitle("Ignite Pro 7.0 Preview 3.8")]
+[assembly: System.Reflection.AssemblyTitle("Ignite Pro 7.0 Preview 3.9")]
 
 public enum AppPage
 {
@@ -1292,7 +1292,63 @@ public partial class MainWindow : Window
         await Task.Delay(450);
         SaveVisualPng(Path.Combine(outDir, "27-Atualizacao-Disponivel-Brilhando.png"));
         _lastUpdateCheck = null;
+
+        // Capture real interactive Debloat Pop-up Wizard (preview mode — modifies nothing!)
+        var sampleWizardItems = new List<DebloatWizardItem>
+        {
+            new DebloatWizardItem
+            {
+                Key = "Clipchamp.Clipchamp",
+                Name = "Clipchamp",
+                KindLabel = "App UWP Opcional",
+                IconKey = "broom",
+                Description = "Editor de vídeo pré-instalado da Microsoft.",
+                VisualGuideTip = "Remove apenas o aplicativo opcional 'Clipchamp' da sua conta. Você pode reinstalá-lo quando quiser na Microsoft Store. Nenhum componente essencial do sistema é afetado."
+            },
+            new DebloatWizardItem
+            {
+                Key = "Microsoft.BingNews",
+                Name = "Notícias",
+                KindLabel = "App UWP Opcional",
+                IconKey = "broom",
+                Description = "Aplicativo de notícias MSN.",
+                VisualGuideTip = "Remove apenas o aplicativo de notícias. 100% seguro e reinstalável pela Loja."
+            },
+            new DebloatWizardItem
+            {
+                Key = "SoftLandingEnabled",
+                Name = "Mostrar dicas do Windows",
+                KindLabel = "Preferência HKCU",
+                IconKey = "settings",
+                Description = "Sugestões e notificações promocionais do Windows.",
+                VisualGuideTip = "Desativa dicas promocionais apenas na sua conta de usuário (HKCU). 100% reversível em 1 clique no Histórico."
+            }
+        };
+        var wiz = new DebloatWizardWindow(this, _pal, sampleWizardItems, previewOnly: true);
+        wiz.Show();
+        wiz.UpdateLayout();
+        await Task.Delay(350);
+        SaveVisualPngOf(wiz, Path.Combine(outDir, "28-Debloat-Assistente-Interativo.png"));
+        wiz.Close();
         _settingsTab = 0;
+    }
+
+    private void SaveVisualPngOf(Window targetWin, string path)
+    {
+        var dpi = VisualTreeHelper.GetDpi(targetWin);
+        int w = (int)Math.Round(targetWin.ActualWidth * dpi.DpiScaleX);
+        int h = (int)Math.Round(targetWin.ActualHeight * dpi.DpiScaleY);
+        var dv = new DrawingVisual();
+        using (var dc = dv.RenderOpen())
+        {
+            dc.DrawRectangle(_pal.WindowBg, null, new Rect(0, 0, targetWin.ActualWidth, targetWin.ActualHeight));
+            dc.DrawRectangle(new VisualBrush(targetWin), null, new Rect(0, 0, targetWin.ActualWidth, targetWin.ActualHeight));
+        }
+        var rtb = new RenderTargetBitmap(w, h, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+        rtb.Render(dv);
+        var enc = new PngBitmapEncoder();
+        enc.Frames.Add(BitmapFrame.Create(rtb));
+        using (var fs = File.Create(path)) enc.Save(fs);
     }
 
     private void SaveVisualPng(string path)
