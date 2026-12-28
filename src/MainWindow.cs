@@ -20,10 +20,10 @@ using Forms = System.Windows.Forms;
 using static Engine;
 using static Rules;
 
-[assembly: System.Reflection.AssemblyVersion("7.0.5.1")]
-[assembly: System.Reflection.AssemblyFileVersion("7.0.5.1")]
+[assembly: System.Reflection.AssemblyVersion("7.0.5.2")]
+[assembly: System.Reflection.AssemblyFileVersion("7.0.5.2")]
 [assembly: System.Reflection.AssemblyProduct("Ignite Pro")]
-[assembly: System.Reflection.AssemblyTitle("Ignite Pro 7.0 (v7.0.5.1)")]
+[assembly: System.Reflection.AssemblyTitle("Ignite Pro 7.0 (v7.0.5.2)")]
 
 public enum AppPage
 {
@@ -219,10 +219,10 @@ public partial class MainWindow : Window
     {
         _captureDir = captureDir;
         Title = "Ignite Pro — PC System Optimizer";
-        Width = 1210;
-        Height = 658;
-        MinWidth = 960;
-        MinHeight = 600;
+        Width = 1260;
+        Height = 736;
+        MinWidth = 1000;
+        MinHeight = 640;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.CanResize;
@@ -234,7 +234,7 @@ public partial class MainWindow : Window
 
         WindowChrome.SetWindowChrome(this, new WindowChrome
         {
-            CaptionHeight = 32,
+            CaptionHeight = 42,
             CornerRadius = new CornerRadius(10),
             GlassFrameThickness = new Thickness(0),
             ResizeBorderThickness = new Thickness(6),
@@ -478,12 +478,12 @@ public partial class MainWindow : Window
         Content = _windowFrame;
 
         _rootGrid = new Grid();
-        _rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(32) });
+        _rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(42) });
         _rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         _rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _windowFrame.Child = _rootGrid;
 
-        // 1. Custom Top Titlebar
+        // 1. Custom Top Titlebar (Fluent 2 Tall 42px Bar with Asymmetric Rounded-Rect Update Button)
         var titleBar = new Border
         {
             Background = _pal.TitleBarBg,
@@ -494,8 +494,8 @@ public partial class MainWindow : Window
         tbGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         tbGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var leftTitle = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
-        leftTitle.Children.Add(VectorIcons.CreateLogo(16));
+        var leftTitle = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 0, 0) };
+        leftTitle.Children.Add(VectorIcons.CreateLogo(18));
         string titleSuffix = Engine.GamerModeActive
             ? " (Modo Gamer Ativo)"
             : (_theme == AppTheme.Gamer ? " (Modo Gamer)" : "");
@@ -503,9 +503,9 @@ public partial class MainWindow : Window
         {
             Text = "Ignite Pro — PC System Optimizer" + titleSuffix,
             Foreground = _pal.TextSecondary,
-            FontSize = 11.5,
-            FontWeight = FontWeights.Medium,
-            Margin = new Thickness(8, 0, 0, 0),
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(9, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center
         };
         leftTitle.Children.Add(_titleBarText);
@@ -513,6 +513,14 @@ public partial class MainWindow : Window
 
         var winControls = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Stretch };
         winControls.Children.Add(MakeTitleBarUpdateButton());
+        winControls.Children.Add(new Border
+        {
+            Width = 1,
+            Height = 20,
+            Background = _pal.Divider,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(6, 0, 6, 0)
+        });
         winControls.Children.Add(MakeCaptionBtn("─", "Minimizar", () => WindowState = WindowState.Minimized, false));
         winControls.Children.Add(MakeCaptionBtn("□", "Maximizar ou Restaurar", () => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized, false));
         winControls.Children.Add(MakeCaptionBtn("✕", "Fechar", () => Close(), true));
@@ -522,9 +530,9 @@ public partial class MainWindow : Window
         Grid.SetRow(titleBar, 0);
         _rootGrid.Children.Add(titleBar);
 
-        // 2. Main Split Workspace (208px Categorized Sidebar + Flexible Main Viewport)
+        // 2. Main Split Workspace (228px Proportional Sidebar + Flexible Main Viewport)
         var mainSplit = new Grid();
-        mainSplit.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(208) });
+        mainSplit.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(228) });
         mainSplit.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         Grid.SetRow(mainSplit, 1);
         _rootGrid.Children.Add(mainSplit);
@@ -598,17 +606,17 @@ public partial class MainWindow : Window
         brandWrap.Children.Add(new Border { Height = 1, Background = _pal.Divider, Margin = new Thickness(0, 0, 0, 4) });
         sideDock.Children.Add(brandWrap);
 
-        // Categorized Navigation Sections (fits all 15 screens cleanly without scrollbar at 1210x658!)
-        var navStack = new StackPanel { Margin = new Thickness(0, 1, 0, 4) };
+        // Categorized Navigation Sections (fits all 15 screens cleanly at 30px height with zero scrollbar at 1260x736!)
+        var navStack = new StackPanel { Margin = new Thickness(0, 2, 0, 4) };
         foreach (var group in NavGroups)
         {
             navStack.Children.Add(new TextBlock
             {
                 Text = group.section,
                 Foreground = _pal.TextMuted,
-                FontSize = 8.5,
+                FontSize = 9,
                 FontWeight = FontWeights.Bold,
-                Margin = new Thickness(18, 2.5, 10, 0),
+                Margin = new Thickness(18, 4, 10, 1),
                 Opacity = 0.78
             });
             foreach (var item in group.items)
@@ -701,12 +709,12 @@ public partial class MainWindow : Window
         var btn = new Button
         {
             Content = symbol,
-            Width = 42,
-            Height = 32,
+            Width = 46,
+            Height = 42,
             Background = Brushes.Transparent,
             Foreground = _pal.TextMuted,
             BorderThickness = new Thickness(0),
-            FontSize = 11,
+            FontSize = 11.5,
             Cursor = Cursors.Hand
         };
         WindowChrome.SetIsHitTestVisibleInChrome(btn, true);
@@ -728,13 +736,13 @@ public partial class MainWindow : Window
 
     private Button MakeNavItem(string iconKey, string label, bool active, Action onClick)
     {
-        var host = new Grid { Height = 23.5 };
+        var host = new Grid { Height = 30 };
         if (active)
         {
             host.Children.Add(new Border
             {
                 Width = 3.5,
-                Height = 15,
+                Height = 18,
                 CornerRadius = new CornerRadius(0, 3, 3, 0),
                 Background = _pal.Accent,
                 HorizontalAlignment = HorizontalAlignment.Left,
@@ -745,17 +753,17 @@ public partial class MainWindow : Window
         var row = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Margin = new Thickness(14, 0, 8, 0),
+            Margin = new Thickness(14, 0, 10, 0),
             VerticalAlignment = VerticalAlignment.Center
         };
-        row.Children.Add(VectorIcons.Create(iconKey, active ? _pal.NavActiveIcon : _pal.NavIdleIcon, 14.5));
+        row.Children.Add(VectorIcons.Create(iconKey, active ? _pal.NavActiveIcon : _pal.NavIdleIcon, 16));
         row.Children.Add(new TextBlock
         {
             Text = label,
             Foreground = active ? _pal.NavActiveText : _pal.TextSecondary,
-            FontSize = 12,
+            FontSize = 13,
             FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal,
-            Margin = new Thickness(10, 0, 0, 0),
+            Margin = new Thickness(11, 0, 0, 0.5),
             VerticalAlignment = VerticalAlignment.Center
         });
         host.Children.Add(row);
@@ -763,8 +771,8 @@ public partial class MainWindow : Window
         var pill = new Border
         {
             Background = active ? _pal.NavActiveBg : Brushes.Transparent,
-            CornerRadius = new CornerRadius(6),
-            Margin = new Thickness(8, 0.5, 10, 0.5),
+            CornerRadius = new CornerRadius(7),
+            Margin = new Thickness(10, 1, 10, 1),
             Child = host
         };
 
@@ -862,8 +870,10 @@ public partial class MainWindow : Window
         return btn;
     }
 
-    private Button MakeSecondaryButton(string text, Action onClick, double height = 28, double fontSize = 11.5, bool disabled = false, string iconKey = null, string variant = "default")
+    private Button MakeSecondaryButton(string text, Action onClick, double height = 31, double fontSize = 12, bool disabled = false, string iconKey = null, string variant = "default")
     {
+        height = Math.Max(height, 29);
+        fontSize = Math.Max(fontSize, 11.5);
         Brush bg = _pal.ButtonBg;
         Brush border = _pal.ButtonBorder;
         Brush fg = disabled ? _pal.TextMuted : _pal.TextPrimary;
@@ -926,7 +936,7 @@ public partial class MainWindow : Window
             BorderBrush = border,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(7),
-            Padding = new Thickness(string.IsNullOrEmpty(iconKey) ? 11 : 10, 0, string.IsNullOrEmpty(iconKey) ? 11 : 11, 0),
+            Padding = new Thickness(string.IsNullOrEmpty(iconKey) ? 13 : 11, 0, string.IsNullOrEmpty(iconKey) ? 13 : 12, 0),
             Height = height,
             Child = inner
         };
@@ -948,7 +958,7 @@ public partial class MainWindow : Window
         if (!disabled)
         {
             btn.MouseEnter += (s, e) => bd.Background = _pal.CardHoverBg;
-            btn.MouseLeave += (s, e) => bd.Background = _pal.ButtonBg;
+            btn.MouseLeave += (s, e) => bd.Background = bg;
             btn.Click += (s, e) => { if (!_busy) onClick(); };
         }
         return btn;
@@ -1415,7 +1425,7 @@ public partial class MainWindow : Window
         var addStartDlg = new AddStartupAppDialog(this, _pal);
         addStartDlg.Show();
         addStartDlg.UpdateLayout();
-        await Task.Delay(900);
+        await Task.Delay(3200);
         addStartDlg.UpdateLayout();
         SaveVisualPngOf(addStartDlg, Path.Combine(outDir, "32-Adicionar-App-Inicializacao.png"));
         addStartDlg.Close();
