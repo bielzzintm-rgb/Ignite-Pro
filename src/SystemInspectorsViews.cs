@@ -484,20 +484,56 @@ public partial class MainWindow
     }
 
     // =========================================================================
-    // 10. HISTÓRICO — LAYOUT: VERTICAL TRANSACTIONAL TIMELINE
+    // 10. HISTÓRICO — TIMELINE + LIMPAR ERROS + APAGAR TODO O HISTÓRICO
     // =========================================================================
     private string _histFilter = "Todas";
 
     private void BuildHistoryPage()
     {
+        int errCount = Log.Count(e => e.Status == "Falhou" || e.Status == "Recusado" || e.Status == "Conflito externo" || e.Status == "Ignorado" || e.Status == "Aguardando verificação" || e.Status == "Pendente");
+        string diskSize = Engine.Journal != null ? Engine.Journal.GetDiskSizeLabel() : "0 B";
+
+        var hdrActions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        if (errCount > 0)
+        {
+            var clrErrBtn = MakeSecondaryButton($"Apagar Erros ({errCount})", () =>
+            {
+                if (AskConfirm($"Apagar {errCount} registro(s) de erro/falha/recusados do histórico?\n\nAs operações aplicadas com sucesso continuam salvas para desfazer depois.", "Ignite Pro • Apagar Erros", "Apagar Erros", danger: true))
+                {
+                    int n = Engine.Journal.ClearErrorEntries();
+                    NotifySuccess($"{n} registro(s) de erro removidos do histórico.", "Ignite Pro • Histórico");
+                    BuildShellAndDraw();
+                }
+            }, 34, 11.5, iconKey: "warning", variant: "danger");
+            clrErrBtn.Margin = new Thickness(0, 0, 6, 0);
+            hdrActions.Children.Add(clrErrBtn);
+        }
+
+        if (Log.Count > 0)
+        {
+            var clrAllBtn = MakeSecondaryButton("Limpar Histórico", () =>
+            {
+                if (AskConfirm($"Apagar TODOS os {Log.Count} registro(s) do histórico e arquivos de backup ({diskSize}) para liberar espaço?\n\nAviso: após limpar, não será possível usar o botão 'Desfazer' para alterações antigas.", "Ignite Pro • Limpar Todo o Histórico", "Apagar Tudo", danger: true))
+                {
+                    int n = Engine.Journal.ClearAllEntries();
+                    NotifySuccess($"Histórico limpo com sucesso ({n} registros e arquivos de backup removidos).", "Ignite Pro • Histórico");
+                    BuildShellAndDraw();
+                }
+            }, 34, 11.5, iconKey: "trash", variant: "danger");
+            clrAllBtn.Margin = new Thickness(0, 0, 6, 0);
+            hdrActions.Children.Add(clrAllBtn);
+        }
+
+        hdrActions.Children.Add(MakePrimaryButton("refresh", "Conferir Estado", ReconcileAllJournalEntries, capsule: _theme == AppTheme.Gamer, height: 34, fontSize: 12));
+
         _body.Children.Add(MakePageHeader(
             "Ignite Pro / Controle / Histórico",
             "Linha do Tempo de Alterações",
-            "Diário transacional v2 com backup automático, checksum SHA-256 e reversão segura por alvo.",
-            MakePrimaryButton("refresh", "Conferir Estado Atual", ReconcileAllJournalEntries, capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13)));
+            $"Diário transacional v2 com reversão segura • {Log.Count} registro(s) • Espaço em disco: {diskSize}",
+            hdrActions));
 
         var pills = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
-        foreach (var f in new[] { "Todas", "Ativas", "Restauradas", "Conflitos" })
+        foreach (var f in new[] { "Todas", "Ativas", "Restauradas", "Conflitos", "Erros" })
         {
             string fl = f;
             var b = fl == _histFilter
@@ -513,6 +549,7 @@ public partial class MainWindow
             if (_histFilter == "Ativas") return e.Status == "Aplicado" || e.Status == "Concluído";
             if (_histFilter == "Restauradas") return e.Status == "Restaurado";
             if (_histFilter == "Conflitos") return e.Status == "Conflito externo" || e.Status == "Aguardando verificação" || e.Status == "Pendente";
+            if (_histFilter == "Erros") return e.Status == "Falhou" || e.Status == "Recusado" || e.Status == "Ignorado";
             return true;
         }).Take(40).ToList();
 
@@ -608,7 +645,7 @@ public partial class MainWindow
         _body.Children.Add(MakePageHeader(
             "Ignite Pro / Controle / Configurações",
             "Configurações, Atualizações & Wiki",
-            "Aparência, atualização segura via GitHub (SHA-256 + LGPD), peças do seu computador e enciclopédia completa das funções.",
+            "Aparência, atualizações oficiais verificadas por SHA-256, peças do seu computador e enciclopédia completa das funções.",
             MakePrimaryButton("history", "Abrir Histórico", () => Navigate(AppPage.History), capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13)));
 
         if (Engine.GamerModeActive)
@@ -643,7 +680,7 @@ public partial class MainWindow
         var stSpecs = new[]
         {
             ("settings", "Geral & Aparência"),
-            ("shield", "Atualizações & LGPD"),
+            ("download", "Atualizações"),
             ("cpu", "Meu Computador (Peças)"),
             ("book", "Sobre & Wiki")
         };
@@ -796,8 +833,8 @@ public partial class MainWindow
                     var (ok, path, msg) = await UpdateService.DownloadAndVerifyInstallerAsync(_lastUpdateCheck);
                     _footerProgress.IsIndeterminate = false;
                     _footerStatus.Text = msg;
-                    if (!ok) { MessageBox.Show(this, msg, "Ignite Pro • Verificação de Segurança", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
-                    if (AskConfirm(msg + "\n\nFechar o Ignite Pro e executar o instalador atualizado agora?"))
+                    if (!ok) { NotifyWarning(msg, "Ignite Pro • Verificação de Segurança"); return; }
+                    if (AskConfirm(msg + "\n\nFechar o Ignite Pro e executar o instalador atualizado agora?", "Ignite Pro • Instalar Atualização", "Instalar Agora"))
                     {
                         Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
                         Close();
@@ -808,25 +845,29 @@ public partial class MainWindow
             updSp.Children.Add(new Border { Background = _pal.SubSurfaceBg, BorderBrush = _pal.Border, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(11, 9, 11, 9), Child = resBox });
         }
 
+        // Compact Privacy / LGPD notice inside Updates tab with redirect to GitHub docs
+        updSp.Children.Add(new Border { Height = 1, Background = _pal.Divider, Margin = new Thickness(0, 12, 0, 10) });
+        var privGrid = new Grid();
+        privGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        privGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var privLeft = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+        privLeft.Children.Add(new TextBlock { Text = "Termos de Privacidade & LGPD (Lei nº 13.709/2018)", Foreground = _pal.TextPrimary, FontSize = 12.5, FontWeight = FontWeights.SemiBold });
+        privLeft.Children.Add(new TextBlock { Text = "Zero telemetria externa, dados 100% locais (%LOCALAPPDATA%\\IgnitePro7) e verificação obrigatória de integridade SHA-256 nas atualizações.", Foreground = _pal.TextMuted, FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+        privGrid.Children.Add(privLeft);
+
+        var privBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var openFolderBtn = MakeSecondaryButton("Dados Locais", () => LaunchExternal(Engine.Root), 28, 11, iconKey: "folder");
+        openFolderBtn.Margin = new Thickness(0, 0, 6, 0);
+        privBtns.Children.Add(openFolderBtn);
+        privBtns.Children.Add(MakeSecondaryButton("Ver Termos LGPD no GitHub", () => LaunchExternal("https://ignite-pro.pages.dev/privacidade"), 28, 11, iconKey: "external", variant: "accent"));
+        Grid.SetColumn(privBtns, 1);
+        privGrid.Children.Add(privBtns);
+        updSp.Children.Add(privGrid);
+
         var updCard = MakeCard(updSp, new Thickness(15, 13, 15, 13));
         updCard.BorderBrush = _pal.Accent;
-        updCard.Margin = new Thickness(0, 0, 0, 12);
         _body.Children.Add(updCard);
-
-        // 2. LGPD (Lei nº 13.709/2018) & Security Compliance Panel
-        var lgpdSp = new StackPanel();
-        lgpdSp.Children.Add(new TextBlock { Text = "Privacidade, LGPD (Lei nº 13.709/2018) & Segurança de Dados", Foreground = _pal.TextPrimary, FontSize = 14, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 8) });
-
-        lgpdSp.Children.Add(MakeSettingRow("lock", "Privacy by Design & LGPD", "100% offline por padrão. Nenhum dado pessoal, IP, nome de usuário ou ID de máquina é enviado para fora do seu PC.", MakeBadge("Conforme LGPD", accentStyle: true), titleWidth: 235));
-        lgpdSp.Children.Add(new Border { Height = 1, Background = _pal.Divider });
-        lgpdSp.Children.Add(MakeSettingRow("check", "Segurança (OWASP / D36)", "TLS 1.2+, allowlist estrita de domínios oficiais e conferência SHA-256 obrigatória. Pacotes inválidos são descartados.", MakeBadge("SHA-256 + TLS 1.2+"), titleWidth: 235));
-        lgpdSp.Children.Add(new Border { Height = 1, Background = _pal.Divider });
-        lgpdSp.Children.Add(MakeSettingRow("settings", "Privilégio Mínimo & Driver-Free", "Interface roda como usuário padrão (asInvoker). Elevação UAC restrita a ações fixas do catálogo, sem injeção em jogos.", MakeBadge("Driver-Free"), titleWidth: 235));
-        lgpdSp.Children.Add(new Border { Height = 1, Background = _pal.Divider });
-        lgpdSp.Children.Add(MakeSettingRow("disk", "Seus Dados Locais (LGPD)", "Diário e perfis ficam apenas na pasta local (%LOCALAPPDATA%\\IgnitePro7). O desinstalador permite escolher apagar ou manter seus dados.",
-            MakeSecondaryButton("Abrir Pasta de Dados", () => LaunchExternal(Engine.Root), 26, 11, iconKey: "folder"), titleWidth: 235));
-
-        _body.Children.Add(MakeCard(lgpdSp, new Thickness(15, 11, 15, 11)));
     }
 
     private void BuildSettingsHardwareTab()
