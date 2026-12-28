@@ -11,35 +11,55 @@ using System.Windows.Shell;
 
 public partial class MainWindow
 {
-    // Always-visible Top Titlebar Update Button:
-    // - Neutral gray when up to date (calm, unobtrusive)
-    // - Glowing / pulsing crimson-violet pill when a newer release is available!
+    // Always-visible Top Titlebar Update Button (Fluent 2 Rounded Rectangle, 30px height inside 42px titlebar):
+    // - Neutral refined dark/light rounded rectangle when up to date
+    // - Glowing / pulsing gradient rounded rectangle when a newer release is available!
     private UIElement MakeTitleBarUpdateButton()
     {
         bool hasUpdate = _lastUpdateCheck != null && _lastUpdateCheck.UpdateAvailable;
 
-        var content = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        content.Children.Add(VectorIcons.Create("download", hasUpdate ? Brushes.White : _pal.TextMuted, 11.5));
-        content.Children.Add(new TextBlock
+        // Mathematical 2-column Grid for razor-sharp optical centering (never off-axis / "fora de esquadro"!)
+        var content = new Grid
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var icon = VectorIcons.Create("download", hasUpdate ? Brushes.White : _pal.TextSecondary, 14);
+        if (icon is FrameworkElement iconFe)
+        {
+            iconFe.VerticalAlignment = VerticalAlignment.Center;
+            iconFe.Margin = new Thickness(0, 0, 7, 0);
+        }
+        Grid.SetColumn(icon, 0);
+        content.Children.Add(icon);
+
+        var label = new TextBlock
         {
             Text = hasUpdate
                 ? $"Atualizar • v{_lastUpdateCheck.LatestVersion}"
                 : (_checkingUpdates ? "Verificando…" : "Atualizar"),
-            Foreground = hasUpdate ? Brushes.White : _pal.TextMuted,
-            FontSize = 11,
+            Foreground = hasUpdate ? Brushes.White : _pal.TextPrimary,
+            FontSize = 12,
             FontWeight = hasUpdate ? FontWeights.Bold : FontWeights.SemiBold,
-            Margin = new Thickness(5, 0, 0, 0),
-            VerticalAlignment = VerticalAlignment.Center
-        });
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 0, 0.5)
+        };
+        Grid.SetColumn(label, 1);
+        content.Children.Add(label);
 
-        var pill = new Border
+        var box = new Border
         {
+            Height = 30,
+            MinWidth = 108,
             Background = hasUpdate ? _pal.PrimaryGrad : _pal.SubSurfaceBg,
             BorderBrush = hasUpdate ? Brushes.Transparent : _pal.Border,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(999),
-            Padding = new Thickness(10, 3, 10, 3),
-            Margin = new Thickness(0, 4, 8, 4),
+            CornerRadius = new CornerRadius(7),
+            Padding = new Thickness(13, 0, 14, 0),
+            Margin = new Thickness(0, 6, 8, 6),
             VerticalAlignment = VerticalAlignment.Center,
             Cursor = Cursors.Hand,
             ToolTip = hasUpdate
@@ -58,9 +78,9 @@ public partial class MainWindow
                 ShadowDepth = 0,
                 Opacity = 0.85
             };
-            pill.Effect = glow;
+            box.Effect = glow;
 
-            var glowAnim = new DoubleAnimation(8, 20, TimeSpan.FromMilliseconds(1100))
+            var glowAnim = new DoubleAnimation(8, 18, TimeSpan.FromMilliseconds(1100))
             {
                 AutoReverse = true,
                 RepeatBehavior = RepeatBehavior.Forever,
@@ -68,28 +88,28 @@ public partial class MainWindow
             };
             glow.BeginAnimation(DropShadowEffect.BlurRadiusProperty, glowAnim);
 
-            var opAnim = new DoubleAnimation(0.86, 1.0, TimeSpan.FromMilliseconds(1100))
+            var opAnim = new DoubleAnimation(0.88, 1.0, TimeSpan.FromMilliseconds(1100))
             {
                 AutoReverse = true,
                 RepeatBehavior = RepeatBehavior.Forever,
                 EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
             };
-            pill.BeginAnimation(UIElement.OpacityProperty, opAnim);
+            box.BeginAnimation(UIElement.OpacityProperty, opAnim);
         }
         else
         {
-            pill.MouseEnter += (s, e) => { pill.BorderBrush = _pal.Accent; };
-            pill.MouseLeave += (s, e) => { pill.BorderBrush = _pal.Border; };
+            box.MouseEnter += (s, e) => { box.BorderBrush = _pal.Accent; box.Background = _pal.CardHoverBg; };
+            box.MouseLeave += (s, e) => { box.BorderBrush = _pal.Border; box.Background = _pal.SubSurfaceBg; };
         }
 
-        WindowChrome.SetIsHitTestVisibleInChrome(pill, true);
-        pill.MouseLeftButtonUp += (s, e) =>
+        WindowChrome.SetIsHitTestVisibleInChrome(box, true);
+        box.MouseLeftButtonUp += (s, e) =>
         {
             e.Handled = true;
             if (hasUpdate) _ = TriggerQuickUpdateDownloadAsync();
             else _ = CheckForUpdatesSilentlyAsync(userInitiated: true);
         };
-        return pill;
+        return box;
     }
 
     // In-App Notification Banner (never uses Windows system/toast notifications!)
