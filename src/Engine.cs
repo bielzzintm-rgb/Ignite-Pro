@@ -13,9 +13,11 @@ public class StartupEntryItem
 {
     public string Name { get; set; }
     public string Command { get; set; }
+    public string ExecutablePath { get; set; } = "";
     public string Scope { get; set; } // "Minha conta (HKCU)" or "Computador (HKLM)"
     public RegistryValueKind ValueKind { get; set; } = RegistryValueKind.String;
     public bool IsEnabled { get; set; } = true;
+    public bool StartsInBackground { get; set; }
     public bool IsProtected { get; set; }
     public bool CanToggle { get; set; }
     public string ImpactHint { get; set; } = "Moderado";
@@ -41,6 +43,7 @@ public static class Engine
     public const string TipsKey = @"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager";
     public const string GameBarKey = @"Software\Microsoft\GameBar";
     public static string StartCmd => "\"" + Self + "\" --tray";
+    public static string StartCmdVisible => "\"" + Self + "\"";
 
     public static bool GamerModeActive { get; private set; }
     public static int SilencedBackgroundCount { get; private set; }
@@ -157,7 +160,9 @@ public static class Engine
             using (var k = Registry.CurrentUser.OpenSubKey(RunKey))
             {
                 var raw = k?.GetValue("IgnitePro", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
-                return string.Equals(raw, StartCmd, StringComparison.OrdinalIgnoreCase) ? "1" : "0";
+                if (string.Equals(raw, StartCmd, StringComparison.OrdinalIgnoreCase)) return "1";
+                if (string.Equals(raw, StartCmdVisible, StringComparison.OrdinalIgnoreCase)) return "2";
+                return "0";
             }
         }
         if (key == "edge_block_reinstall")
@@ -353,13 +358,15 @@ public static class Engine
         if (Options.ContainsKey(key) && IsManagedByPolicy(key))
             throw new UnauthorizedAccessException("Preferência gerenciada por política do Windows/organização. Escrita bloqueada.");
 
-        if (key == "start" && val == "1")
+        if (key == "start" && (val == "1" || val == "2"))
         {
             // Protect against silently overwriting an unknown IgnitePro Run entry (P1 Startup)
             using (var k = Registry.CurrentUser.OpenSubKey(RunKey))
             {
                 var existing = k?.GetValue("IgnitePro", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
-                if (!string.IsNullOrEmpty(existing) && !string.Equals(existing, StartCmd, StringComparison.OrdinalIgnoreCase))
+                bool knownOwn = string.Equals(existing, StartCmd, StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(existing, StartCmdVisible, StringComparison.OrdinalIgnoreCase);
+                if (!string.IsNullOrEmpty(existing) && !knownOwn)
                     throw new InvalidOperationException("Existe outra entrada 'IgnitePro' desconhecida na inicialização. Não sobrescrita por segurança.");
             }
         }
@@ -431,6 +438,7 @@ public static class Engine
             using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
             {
                 if (newVal == "1") k.SetValue("IgnitePro", StartCmd, RegistryValueKind.String);
+                else if (newVal == "2") k.SetValue("IgnitePro", StartCmdVisible, RegistryValueKind.String);
                 else k.DeleteValue("IgnitePro", false);
             }
         }
@@ -605,16 +613,21 @@ public static class Engine
                             name.IndexOf("Realtek", StringComparison.OrdinalIgnoreCase) >= 0 ||
                             name.IndexOf("Radeon", StringComparison.OrdinalIgnoreCase) >= 0 ||
                             name.IndexOf("Nvidia", StringComparison.OrdinalIgnoreCase) >= 0;
+                        bool bgMode = StartupModeHelper.IsBackgroundMode(raw);
                         items.Add(new StartupEntryItem
                         {
                             Name = name,
                             Command = raw,
+                            ExecutablePath = StartupModeHelper.ExtractExecutablePath(raw),
                             Scope = pair.Item2,
                             ValueKind = kind,
                             IsEnabled = true,
+                            StartsInBackground = bgMode,
                             IsProtected = isProtected,
                             CanToggle = pair.Item3 && !isProtected,
-                            ImpactHint = isProtected ? "Proteção/Driver do sistema" : "Início automático"
+                            ImpactHint = isProtected
+                                ? "Proteção/Driver do sistema"
+                                : (bgMode ? "Pré-aberto em segundo plano (sem abrir tela)" : "Abre com janela visível ao iniciar")
                         });
                     }
                 }
