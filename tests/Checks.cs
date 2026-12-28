@@ -185,6 +185,23 @@ class Checks
             try { Directory.Delete(tmpDir, true); } catch { }
         }
 
+        // --- Startup Background vs Visible Window Mode Tests ---
+        string sampleNormal = "\"C:\\Program Files\\MyApp\\MyApp.exe\" --profile default";
+        string sampleIgnite = "C:\\Program Files\\Ignite Pro 7\\IgnitePro.exe";
+        string wrappedBg = StartupModeHelper.ToBackgroundCommand(sampleNormal, sampleIgnite);
+        Check(StartupModeHelper.IsBackgroundMode(wrappedBg) && wrappedBg.Contains("--launch-bg"),
+            "Inicialização: Modo Segundo Plano envolve comando com --launch-bg corretamente");
+        Check(StartupModeHelper.ToBackgroundCommand(wrappedBg, sampleIgnite) == wrappedBg,
+            "Inicialização: Modo Segundo Plano não duplica --launch-bg ao reaplicar");
+        Check(StartupModeHelper.ExtractExecutablePath(wrappedBg) == "C:\\Program Files\\MyApp\\MyApp.exe",
+            "Inicialização: Extrai executável real (para logo nativa) mesmo com --launch-bg");
+        string backToNormal = StartupModeHelper.ToNormalWindowCommand(wrappedBg);
+        Check(!StartupModeHelper.IsBackgroundMode(backToNormal) && backToNormal == sampleNormal,
+            "Inicialização: Voltar para Janela Aberta restaura comando e argumentos originais");
+        Check(StartupModeHelper.IsBackgroundMode("\"C:\\Program Files\\Steam\\steam.exe\" -silent") &&
+              StartupModeHelper.ToNormalWindowCommand("\"C:\\Program Files\\Steam\\steam.exe\" -silent") == "\"C:\\Program Files\\Steam\\steam.exe\"",
+            "Inicialização: Detecta flags silenciosas nativas (-silent) e remove ao alternar para Janela Aberta");
+
         Console.WriteLine($"\nTOTAL: {count} testes automatizados aprovados com sucesso!");
     }
 }
