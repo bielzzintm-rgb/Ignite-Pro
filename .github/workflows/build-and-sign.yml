@@ -1,0 +1,237 @@
+name: Build, Test & Sign (SignPath)
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  release:
+    types: [ published ]
+  workflow_dispatch:
+    inputs:
+      sign_release:
+        description: 'Submit artifacts to SignPath Foundation for signing'
+        required: false
+        default: 'false'
+        type: boolean
+      release_tag:
+        description: 'Optional existing GitHub Release tag to attach signed binaries to (e.g. v7.0.4.0)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-test:
+    name: Build, Verify & Package (Windows x64)
+    runs-on: windows-latest
+    outputs:
+      app_artifact_id: ${{ steps.upload-app.outputs.artifact-id }}
+      setup_artifact_id: ${{ steps.upload-setup.outputs.artifact-id }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Run 55 automated integrity, rollback & security tests
+        shell: pwsh
+        run: |
+          dotnet run --project tests/Checks.csproj -c Release
+
+      - name: Build IgnitePro.exe (Release x64, Deterministic, No PDB)
+        shell: pwsh
+        run: |
+          dotnet build src/IgnitePro.csproj -c Release
+          $exe = "src/bin/Release/net48/IgnitePro.exe"
+          if (-not (Test-Path $exe)) { throw "IgnitePro.exe not found after build." }
+          New-Item -ItemType Directory -Force -Path "out/app" | Out-Null
+          Copy-Item $exe "out/app/IgnitePro.exe" -Force
+
+      - name: Build unsigned NSIS installer (UTF-8)
+        shell: pwsh
+        run: |
+          $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (-not (Test-Path $makensis)) {
+            choco install nsis -y --no-progress
+            $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          }
+          if (-not (Test-Path $makensis)) { throw "NSIS makensis.exe not found." }
+
+          New-Item -ItemType Directory -Force -Path "out/nsis-stage", "out/setup" | Out-Null
+          Copy-Item "out/app/IgnitePro.exe" "out/nsis-stage/IgnitePro.exe" -Force
+          Copy-Item "src/LEIA-ME.txt", "src/logo.ico", "src/setup.nsi", "src/install_header.bmp", "src/install_sidebar.bmp", "src/uninstall_header.bmp", "src/uninstall_sidebar.bmp" "out/nsis-stage/" -Force
+
+          Push-Location "out/nsis-stage"
+          & $makensis /INPUTCHARSET UTF8 setup.nsi
+          if ($LASTEXITCODE -ne 0) { throw "NSIS build failed with exit code $LASTEXITCODE" }
+          Pop-Location
+
+          Copy-Item "out/nsis-stage/IgnitePro-7.0-Preview3-Setup-x64.exe" "out/setup/IgnitePro-7.0-Preview3-Setup-x64.exe" -Force
+
+      - name: Generate unsigned SHA-256 verification report
+        shell: pwsh
+        run: |
+          $appHash = (Get-FileHash "out/app/IgnitePro.exe" -Algorithm SHA256).Hash
+          $setupHash = (Get-FileHash "out/setup/IgnitePro-7.0-Preview3-Setup-x64.exe" -Algorithm SHA256).Hash
+          @(
+            "$appHash  IgnitePro.exe"
+            "$setupHash  IgnitePro-7.0-Preview3-Setup-x64.exe"
+          ) | Set-Content -Path "out/SHA256-unsigned.txt" -Encoding ASCII
+          Get-Content "out/SHA256-unsigned.txt"
+
+      - name: Upload unsigned IgnitePro.exe artifact
+        id: upload-app
+        uses: actions/upload-artifact@v4
+        with:
+          name: ignitepro-app-unsigned
+          path: out/app/IgnitePro.exe
+          if-no-files-found: error
+
+      - name: Upload unsigned Setup installer artifact
+        id: upload-setup
+        uses: actions/upload-artifact@v4
+        with:
+          name: ignitepro-setup-unsigned
+          path: out/setup/IgnitePro-7.0-Preview3-Setup-x64.exe
+          if-no-files-found: error
+
+  sign-app-and-repack-installer:
+    name: Sign IgnitePro.exe (SignPath) & Build Installer
+    needs: build-and-test
+    if: >-
+      vars.SIGNPATH_ORGANIZATION_ID != '' &&
+      (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.sign_release == true))
+    runs-on: windows-latest
+    outputs:
+      setup_for_signing_artifact_id: ${{ steps.upload-setup-for-signing.outputs.artifact-id }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Submit IgnitePro.exe to SignPath Foundation
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: "${{ secrets.SIGNPATH_API_TOKEN }}"
+          organization-id: "${{ vars.SIGNPATH_ORGANIZATION_ID }}"
+          project-slug: "${{ vars.SIGNPATH_PROJECT_SLUG || 'ignite-pro' }}"
+          signing-policy-slug: "${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}"
+          artifact-configuration-slug: "${{ vars.SIGNPATH_APP_ARTIFACT_CONFIG || 'ignitepro-exe' }}"
+          github-artifact-id: "${{ needs.build-and-test.outputs.app_artifact_id }}"
+          wait-for-completion: true
+          output-artifact-directory: 'signed-app'
+
+      - name: Verify Authenticode signature on IgnitePro.exe
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path "signed-app" -Filter "IgnitePro.exe" -Recurse | Select-Object -First 1
+          if (-not $exe) { throw "Signed IgnitePro.exe not found." }
+          $sig = Get-AuthenticodeSignature $exe.FullName
+          Write-Host "IgnitePro.exe signature status: $($sig.Status) | Signer: $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne 'Valid') { throw "Invalid signature status: $($sig.Status)" }
+
+      - name: Package NSIS installer containing signed IgnitePro.exe
+        shell: pwsh
+        run: |
+          $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (-not (Test-Path $makensis)) {
+            choco install nsis -y --no-progress
+            $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          }
+          $exe = Get-ChildItem -Path "signed-app" -Filter "IgnitePro.exe" -Recurse | Select-Object -First 1
+
+          New-Item -ItemType Directory -Force -Path "out/nsis-signed-stage", "out/signed-ready" | Out-Null
+          Copy-Item $exe.FullName "out/nsis-signed-stage/IgnitePro.exe" -Force
+          Copy-Item $exe.FullName "out/signed-ready/IgnitePro.exe" -Force
+          Copy-Item "src/LEIA-ME.txt", "src/logo.ico", "src/setup.nsi", "src/install_header.bmp", "src/install_sidebar.bmp", "src/uninstall_header.bmp", "src/uninstall_sidebar.bmp" "out/nsis-signed-stage/" -Force
+
+          Push-Location "out/nsis-signed-stage"
+          & $makensis /INPUTCHARSET UTF8 setup.nsi
+          if ($LASTEXITCODE -ne 0) { throw "NSIS build failed with exit code $LASTEXITCODE" }
+          Pop-Location
+
+          Copy-Item "out/nsis-signed-stage/IgnitePro-7.0-Preview3-Setup-x64.exe" "out/signed-ready/IgnitePro-7.0-Preview3-Setup-x64.exe" -Force
+
+      - name: Upload signed IgnitePro.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ignitepro-app-signed
+          path: out/signed-ready/IgnitePro.exe
+          if-no-files-found: error
+
+      - name: Upload NSIS installer for SignPath signing
+        id: upload-setup-for-signing
+        uses: actions/upload-artifact@v4
+        with:
+          name: ignitepro-setup-for-signing
+          path: out/signed-ready/IgnitePro-7.0-Preview3-Setup-x64.exe
+          if-no-files-found: error
+
+  sign-installer-and-publish:
+    name: Sign Installer (SignPath) & Publish to Release
+    needs: sign-app-and-repack-installer
+    runs-on: windows-latest
+
+    steps:
+      - name: Download signed IgnitePro.exe
+        uses: actions/download-artifact@v4
+        with:
+          name: ignitepro-app-signed
+          path: final-release
+
+      - name: Submit NSIS installer to SignPath Foundation
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: "${{ secrets.SIGNPATH_API_TOKEN }}"
+          organization-id: "${{ vars.SIGNPATH_ORGANIZATION_ID }}"
+          project-slug: "${{ vars.SIGNPATH_PROJECT_SLUG || 'ignite-pro' }}"
+          signing-policy-slug: "${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}"
+          artifact-configuration-slug: "${{ vars.SIGNPATH_SETUP_ARTIFACT_CONFIG || 'ignitepro-installer' }}"
+          github-artifact-id: "${{ needs.sign-app-and-repack-installer.outputs.setup_for_signing_artifact_id }}"
+          wait-for-completion: true
+          output-artifact-directory: 'signed-setup'
+
+      - name: Verify installer signature & generate signed SHA256.txt
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem -Path "signed-setup" -Filter "IgnitePro-7.0-Preview3-Setup-x64.exe" -Recurse | Select-Object -First 1
+          if (-not $setup) { throw "Signed installer not found." }
+          $sig = Get-AuthenticodeSignature $setup.FullName
+          Write-Host "Installer signature status: $($sig.Status) | Signer: $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne 'Valid') { throw "Invalid installer signature status: $($sig.Status)" }
+
+          Copy-Item $setup.FullName "final-release/IgnitePro-7.0-Preview3-Setup-x64.exe" -Force
+          $appHash = (Get-FileHash "final-release/IgnitePro.exe" -Algorithm SHA256).Hash
+          $setupHash = (Get-FileHash "final-release/IgnitePro-7.0-Preview3-Setup-x64.exe" -Algorithm SHA256).Hash
+          @(
+            "$appHash  IgnitePro.exe"
+            "$setupHash  IgnitePro-7.0-Preview3-Setup-x64.exe"
+          ) | Set-Content -Path "final-release/SHA256.txt" -Encoding ASCII
+          Get-Content "final-release/SHA256.txt"
+
+      - name: Upload final signed release bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ignitepro-signed-release
+          path: final-release/*
+          if-no-files-found: error
+
+      - name: Attach signed binaries & SHA256.txt to GitHub Release
+        if: github.event_name == 'release' || inputs.release_tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.release_tag }}
+          files: |
+            final-release/IgnitePro.exe
+            final-release/IgnitePro-7.0-Preview3-Setup-x64.exe
+            final-release/SHA256.txt
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
