@@ -183,7 +183,10 @@ public partial class MainWindow
             if (res.UpdateAvailable) _updateBannerDismissed = false;
             BuildShellAndDraw();
             if (!res.UpdateAvailable)
-                Notify(res.StatusMessage, "Ignite Pro • Atualizações");
+            {
+                if (res.Success) NotifySuccess(res.StatusMessage, "Ignite Pro • Atualizações");
+                else NotifyWarning(res.StatusMessage, "Ignite Pro • Atualizações");
+            }
         }
         else if (res.UpdateAvailable)
         {
@@ -219,11 +222,11 @@ public partial class MainWindow
 
         if (!ok)
         {
-            MessageBox.Show(this, msg, "Ignite Pro • Verificação de Segurança", MessageBoxButton.OK, MessageBoxImage.Warning);
+            NotifyWarning(msg, "Ignite Pro • Verificação de Segurança");
             return;
         }
 
-        if (AskConfirm(msg + "\n\nFechar o Ignite Pro e executar o instalador atualizado agora?"))
+        if (AskConfirm(msg + "\n\nFechar o Ignite Pro e executar o instalador atualizado agora?", "Ignite Pro • Instalar Atualização", "Instalar Agora"))
         {
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
             Close();
