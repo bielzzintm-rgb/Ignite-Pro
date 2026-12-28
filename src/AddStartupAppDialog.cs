@@ -37,10 +37,17 @@ public class AddStartupAppDialog : Window
     private TextBox _exeBox;
     private TextBox _argsBox;
     private TextBlock _statusLbl;
+    private bool _startInBackground = true;
+    private Border _modeBgCard;
+    private Border _modeVisCard;
+    private TextBlock _modeBgTitle;
+    private TextBlock _modeVisTitle;
+    private TextBlock _modeHintLbl;
 
     public bool Confirmed { get; private set; }
     public string SelectedEntryName { get; private set; } = "";
     public string SelectedCommandLine { get; private set; } = "";
+    public bool StartInBackground => _startInBackground;
 
     public AddStartupAppDialog(Window owner, ThemePalette palette)
     {
@@ -48,8 +55,8 @@ public class AddStartupAppDialog : Window
         if (owner != null && owner.IsVisible) Owner = owner;
 
         Title = "Ignite Pro • Adicionar App na Inicialização";
-        Width = 620;
-        Height = 550;
+        Width = 635;
+        Height = 625;
         WindowStartupLocation = owner != null && owner.IsVisible ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -194,7 +201,7 @@ public class AddStartupAppDialog : Window
 
         _listBox = new ListBox
         {
-            Height = 205,
+            Height = 180,
             Background = _pal.CardBg,
             Foreground = _pal.TextPrimary,
             BorderBrush = _pal.Border,
@@ -256,6 +263,53 @@ public class AddStartupAppDialog : Window
         fieldsCard.Child = fGrid;
         body.Children.Add(fieldsCard);
 
+        // Launch Mode Selector: Segundo Plano (Pré-aberto) vs Janela Aberta (Visível)
+        var modeCard = new Border
+        {
+            Background = _pal.CardBg,
+            BorderBrush = _pal.Border,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(9),
+            Padding = new Thickness(12, 9, 12, 9),
+            Margin = new Thickness(0, 9, 0, 0)
+        };
+        var modeSp = new StackPanel();
+        modeSp.Children.Add(new TextBlock
+        {
+            Text = "Modo de Abertura ao Ligar o Windows",
+            Foreground = _pal.TextPrimary,
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0, 0, 0, 6)
+        });
+
+        var modeGrid = new Grid();
+        modeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        modeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        _modeBgCard = MakeModeOptionCard("Segundo Plano (Pré-aberto)", "Inicia minimizado sem abrir tela na sua frente", out _modeBgTitle, () => { _startInBackground = true; RefreshModeCards(); });
+        _modeBgCard.Margin = new Thickness(0, 0, 5, 0);
+        Grid.SetColumn(_modeBgCard, 0);
+        modeGrid.Children.Add(_modeBgCard);
+
+        _modeVisCard = MakeModeOptionCard("Janela Aberta (Visível)", "Abre a janela principal logo na 1ª tela", out _modeVisTitle, () => { _startInBackground = false; RefreshModeCards(); });
+        _modeVisCard.Margin = new Thickness(5, 0, 0, 0);
+        Grid.SetColumn(_modeVisCard, 1);
+        modeGrid.Children.Add(_modeVisCard);
+        modeSp.Children.Add(modeGrid);
+
+        _modeHintLbl = new TextBlock
+        {
+            Foreground = _pal.TextMuted,
+            FontSize = 10.5,
+            Margin = new Thickness(2, 6, 0, 0),
+            TextWrapping = TextWrapping.Wrap
+        };
+        modeSp.Children.Add(_modeHintLbl);
+        modeCard.Child = modeSp;
+        body.Children.Add(modeCard);
+        RefreshModeCards();
+
         Grid.SetRow(body, 1);
         root.Children.Add(body);
 
@@ -275,6 +329,42 @@ public class AddStartupAppDialog : Window
         footer.Child = fBtns;
         Grid.SetRow(footer, 2);
         root.Children.Add(footer);
+    }
+
+    private Border MakeModeOptionCard(string title, string sub, out TextBlock titleTb, Action onClick)
+    {
+        var sp = new StackPanel();
+        titleTb = new TextBlock { Text = title, Foreground = _pal.TextPrimary, FontSize = 11.5, FontWeight = FontWeights.Bold };
+        sp.Children.Add(titleTb);
+        sp.Children.Add(new TextBlock { Text = sub, Foreground = _pal.TextMuted, FontSize = 10, Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.Wrap });
+        var bd = new Border
+        {
+            Background = _pal.SubSurfaceBg,
+            BorderBrush = _pal.Border,
+            BorderThickness = new Thickness(1.2),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 7, 10, 7),
+            Cursor = Cursors.Hand,
+            Child = sp
+        };
+        bd.MouseLeftButtonUp += (s, e) => onClick();
+        return bd;
+    }
+
+    private void RefreshModeCards()
+    {
+        if (_modeBgCard == null || _modeVisCard == null) return;
+        _modeBgCard.BorderBrush = _startInBackground ? _pal.Accent : _pal.Border;
+        _modeBgCard.Background = _startInBackground ? _pal.NavActiveBg : _pal.SubSurfaceBg;
+        _modeBgTitle.Foreground = _startInBackground ? _pal.Accent : _pal.TextPrimary;
+
+        _modeVisCard.BorderBrush = !_startInBackground ? _pal.Accent : _pal.Border;
+        _modeVisCard.Background = !_startInBackground ? _pal.NavActiveBg : _pal.SubSurfaceBg;
+        _modeVisTitle.Foreground = !_startInBackground ? _pal.Accent : _pal.TextPrimary;
+
+        _modeHintLbl.Text = _startInBackground
+            ? "Modo Segundo Plano ativo: o app inicia pré-aberto/minimizado em segundo plano sem jogar a janela na sua frente."
+            : "Modo Janela Aberta ativo: o app abre normalmente com a interface visível assim que você entra no Windows.";
     }
 
     private TextBox MakeFieldBox() => new TextBox
@@ -351,7 +441,10 @@ public class AddStartupAppDialog : Window
         if (string.IsNullOrWhiteSpace(safeName)) safeName = "AppInicializacao";
 
         SelectedEntryName = safeName;
-        SelectedCommandLine = string.IsNullOrWhiteSpace(rawArgs) ? $"\"{rawExe}\"" : $"\"{rawExe}\" {rawArgs}";
+        string baseCmd = string.IsNullOrWhiteSpace(rawArgs) ? $"\"{rawExe}\"" : $"\"{rawExe}\" {rawArgs}";
+        SelectedCommandLine = _startInBackground
+            ? StartupModeHelper.ToBackgroundCommand(baseCmd, Engine.Self)
+            : StartupModeHelper.ToNormalWindowCommand(baseCmd);
         Confirmed = true;
         Close();
     }
