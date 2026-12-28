@@ -111,16 +111,9 @@
         }
       }
 
-      if (shaAsset && shaAsset.browser_download_url && shaEl) {
-        // GitHub release asset CORS can block direct fetch on some browsers; keep current verified fallback if blocked
-        try {
-          const sResp = await fetch(shaAsset.browser_download_url);
-          if (sResp.ok) {
-            const txt = await sResp.text();
-            const m = txt.match(/([a-fA-F0-9]{64})\s+.*Setup.*\.exe/i);
-            if (m) shaEl.textContent = m[1].toUpperCase();
-          }
-        } catch (_) {}
+      if (setupAsset && setupAsset.digest && shaEl) {
+        const m = String(setupAsset.digest).match(/^sha256:([a-fA-F0-9]{64})$/i);
+        if (m) shaEl.textContent = m[1].toUpperCase();
       }
     } catch (_) {
       // Fallback values already pre-populated cleanly for v7.0.3.6!
