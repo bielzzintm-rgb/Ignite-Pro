@@ -77,13 +77,13 @@ public partial class MainWindow
         string heroHeadline = _searchingWhql
             ? "Verificando catálogo oficial de drivers WHQL…"
             : _lastWhqlResult == null
-                ? $"{inv.TotalCount} drivers detectados • Pronto para verificar e instalar pendentes"
+                ? $"{inv.TotalCount} drivers detectados • Clique em \"Verificar Drivers\" para buscar pendentes"
                 : pendingCount > 0
                     ? $"{pendingCount} driver(s) pendente(s) pronto(s) para instalação!"
-                    : "Todos os drivers oficiais WHQL estão em dia!";
+                    : "Nenhum driver pendente — tudo está atualizado!";
         string heroSub = _lastWhqlResult != null
             ? _lastWhqlResult.StatusMessage
-            : $"{inv.ThirdPartyCount} drivers de fabricantes • {inv.ErrorCount} dispositivo(s) com erro • Clique em \"Instalar Todos os Pendentes\" para buscar e atualizar tudo de uma vez.";
+            : $"{inv.ThirdPartyCount} drivers de fabricantes • {inv.ErrorCount} dispositivo(s) com erro • Nenhum botão de instalação aparece quando não há drivers pendentes.";
 
         heroCenter.Children.Add(new TextBlock { Text = heroHeadline, Foreground = _pal.TextPrimary, FontSize = 15, FontWeight = FontWeights.Bold, TextWrapping = TextWrapping.Wrap });
         heroCenter.Children.Add(new TextBlock { Text = heroSub, Foreground = _pal.TextMuted, FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
@@ -91,26 +91,22 @@ public partial class MainWindow
         heroGrid.Children.Add(heroCenter);
 
         var heroActions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        string installAllLabel = pendingCount > 0
-            ? $"Instalar Todos ({pendingCount})"
-            : "Instalar Todos os Pendentes";
 
-        heroActions.Children.Add(MakePrimaryButton("download", _searchingWhql ? "Aguarde…" : installAllLabel, () =>
+        // STRICT UX RULE: Only show Install/Update button when pending drivers ACTUALLY exist!
+        if (pendingCount > 0)
         {
-            if (_searchingWhql) return;
-            if (_lastWhqlResult == null)
-            {
-                _ = SearchWhqlDriversAsync(autoPromptInstall: true);
-            }
-            else if (_lastWhqlResult.Updates.Count == 0)
-            {
-                NotifySuccess("Todos os drivers do catálogo oficial Microsoft WHQL já estão atualizados!\n\nDica: para versões mais recentes de GPU (AMD/NVIDIA), use os portais oficiais dos fabricantes abaixo.", "Ignite Pro • Drivers em Dia");
-            }
-            else
-            {
-                ConfirmAndInstallAllPendingDrivers();
-            }
-        }, capsule: true, height: 40, fontSize: 13));
+            heroActions.Children.Add(MakePrimaryButton("download", $"Instalar Todos ({pendingCount})", ConfirmAndInstallAllPendingDrivers, capsule: true, height: 40, fontSize: 13));
+        }
+        else if (_lastWhqlResult != null && !_searchingWhql)
+        {
+            var okPill = MakeBadge("✓ Tudo Atualizado", accentStyle: true);
+            okPill.Margin = new Thickness(0, 0, 4, 0);
+            heroActions.Children.Add(okPill);
+        }
+        else
+        {
+            heroActions.Children.Add(MakePrimaryButton("search", _searchingWhql ? "Verificando…" : "Verificar Drivers Pendentes", () => _ = SearchWhqlDriversAsync(autoPromptInstall: false), capsule: true, height: 38, fontSize: 12.5));
+        }
 
         var bkpBtn = MakeSecondaryButton("Backup (pnputil)", () =>
         {
@@ -307,16 +303,18 @@ public partial class MainWindow
         if (AskConfirm(
             $"Baixar e instalar TODOS os {_lastWhqlResult.Updates.Count} driver(s) pendente(s) assinados WHQL pela Microsoft?\n\n" +
             names +
-            "\n\nO Windows solicitará autorização UAC e exibirá o progresso em tempo real.",
-            "Ignite Pro • Instalar Todos os Drivers",
-            "Instalar Todos Agora"))
+            "\n\nO acompanhamento ao vivo mostrará cada driver sendo baixado e instalado na tela.",
+            "Ignite Pro • Instalar Drivers Pendentes",
+            "Instalar Agora"))
         {
-            try
+            var dlg = new DriverInstallProgressWindow(this, _pal, _lastWhqlResult.Updates, previewOnly: false);
+            dlg.ShowDialog();
+            if (dlg.CompletedAny)
             {
-                DriverManager.LaunchOfficialWhqlDriverInstallElevated();
+                _cachedDrivers = null;
+                _lastWhqlResult = null;
+                BuildShellAndDraw();
             }
-            catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223) { }
-            catch (Exception ex) { NotifyError("Erro ao iniciar instalador WHQL: " + ex.Message); }
         }
     }
 
