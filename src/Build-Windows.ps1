@@ -30,8 +30,8 @@ if ($LASTEXITCODE -ne 0) { throw "Compilação WPF falhou!" }
 
 Copy-Item .\bin\Release\net48\IgnitePro.exe .\IgnitePro.exe -Force
 
-Write-Host "[4/5] Empacotando instalador NSIS 3 Unicode x64..." -ForegroundColor Cyan
-& $makensis .\setup.nsi
+Write-Host "[4/5] Empacotando instalador NSIS 3 Unicode x64 (UTF-8)..." -ForegroundColor Cyan
+& $makensis /INPUTCHARSET UTF8 .\setup.nsi
 if ($LASTEXITCODE -ne 0) { throw "Falha ao compilar instalador NSIS!" }
 
 Write-Host "[5/5] Verificando integridade SHA-256..." -ForegroundColor Cyan
