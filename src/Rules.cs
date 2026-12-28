@@ -5,9 +5,9 @@ using System.Text.RegularExpressions;
 
 public static class Rules
 {
-    public const string AppVersion = "7.0.5.5";
+    public const string AppVersion = "7.0.6.0";
     public const string DisplayVersion = "7.0";
-    public const string CatalogVersion = "2026.12.28-r10";
+    public const string CatalogVersion = "2026.12.28-r11";
     public const string Plan = "366ba081-540b-41f0-8485-51edda278bc1";
 
     // Official Windows Power Plan & Subgroup GUIDs
@@ -62,6 +62,16 @@ public static class Rules
         {"Microsoft.WindowsAlarms", "Relógio e Alarmes"},
         {"Microsoft.WindowsSoundRecorder", "Gravador de Voz"},
         {"Microsoft.BingSearch", "Pesquisa Bing"},
+        {"MSTeams", "Microsoft Teams"},
+        {"MicrosoftCorporationII.QuickAssist", "Assistência Rápida"},
+        {"MicrosoftWindows.Client.WebExperience", "Widgets / Web Experience"},
+        {"Microsoft.WidgetsPlatformRuntime", "Widgets Platform Runtime"},
+        {"MicrosoftWindows.CrossDevice", "Cross Device (Celular)"},
+        {"Microsoft.StartExperiencesApp", "Experiências do Menu Iniciar"},
+        {"Microsoft.Copilot", "Microsoft Copilot"},
+        {"Microsoft.DevHome", "Dev Home"},
+        {"7EE7776C.LinkedInforWindows", "LinkedIn"},
+        {"AdobeSystemsIncorporated.AdobePhotoshopExpress", "Adobe Express / Experience"},
         {"Microsoft.GamingApp", "Xbox"},
         {"Microsoft.XboxApp", "Xbox Console Companion"}
     };
@@ -91,6 +101,16 @@ public static class Rules
         {"Microsoft.WindowsAlarms", "App de alarmes e cronômetro"},
         {"Microsoft.WindowsSoundRecorder", "Gravador de áudio básico"},
         {"Microsoft.BingSearch", "Integração de busca web Bing"},
+        {"MSTeams", "Cliente Microsoft Teams pré-instalado"},
+        {"MicrosoftCorporationII.QuickAssist", "Assistência Rápida da Microsoft"},
+        {"MicrosoftWindows.Client.WebExperience", "Painel de Widgets e notícias na barra de tarefas"},
+        {"Microsoft.WidgetsPlatformRuntime", "Motor em segundo plano dos Widgets"},
+        {"MicrosoftWindows.CrossDevice", "Serviço de integração entre dispositivos"},
+        {"Microsoft.StartExperiencesApp", "Cartões e recomendações no Menu Iniciar"},
+        {"Microsoft.Copilot", "Assistente Microsoft Copilot"},
+        {"Microsoft.DevHome", "Painel Dev Home pré-instalado"},
+        {"7EE7776C.LinkedInforWindows", "App patrocinado LinkedIn pré-instalado"},
+        {"AdobeSystemsIncorporated.AdobePhotoshopExpress", "App patrocinado Adobe Express / Experience"},
         {"Microsoft.GamingApp", "Xbox / Game Pass — nunca pré-marcado"},
         {"Microsoft.XboxApp", "Xbox Console Companion — nunca pré-marcado"}
     };
@@ -168,7 +188,7 @@ public static class Rules
         "service_mode", "service_start", "service_stop",
         "dns_set", "dns_dhcp",
         "edge_uninstall", "edge_block_reinstall",
-        "memory_clean", "debloat_tweak"
+        "memory_clean", "debloat_tweak", "debloat_batch"
     };
 
     public static bool Allowed(string id) =>
