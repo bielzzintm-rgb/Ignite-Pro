@@ -730,7 +730,7 @@ public partial class MainWindow
     {
         string currentRepo = UpdateService.LoadConfiguredRepo(Engine.Root);
 
-        // 1. Official Updates Card (Opt-in, HTTPS TLS 1.2+, Domain Allowlist, Mandatory SHA-256 — Zero personal/repo link exposed in UI!)
+        // 1. Official Updates Card (HTTPS TLS 1.2+, Domain Allowlist, Mandatory SHA-256 — Zero personal/repo link exposed in UI!)
         var updSp = new StackPanel();
         var top = new Grid { Margin = new Thickness(0, 0, 0, 10) };
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -738,10 +738,10 @@ public partial class MainWindow
 
         var tl = new StackPanel();
         tl.Children.Add(new TextBlock { Text = $"Atualizações Oficiais — Versão Atual: v{Rules.AppVersion}", Foreground = _pal.TextPrimary, FontSize = 14.5, FontWeight = FontWeights.Bold });
-        tl.Children.Add(new TextBlock { Text = "100% sob demanda (opt-in): nenhuma verificação automática em segundo plano. Valida conexão segura HTTPS (TLS 1.2+) e hash SHA-256 obrigatório antes de instalar.", Foreground = _pal.TextMuted, FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+        tl.Children.Add(new TextBlock { Text = "Notificação discreta apenas dentro do aplicativo (nunca usa notificações do Windows). Valida HTTPS (TLS 1.2+) e hash SHA-256 obrigatório antes de instalar.", Foreground = _pal.TextMuted, FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
         top.Children.Add(tl);
 
-        var statusBadge = MakeBadge(_lastUpdateCheck == null ? "Sob demanda" : _lastUpdateCheck.UpdateAvailable ? "Atualização disponível" : "Atualizado", accentStyle: _lastUpdateCheck?.UpdateAvailable == true);
+        var statusBadge = MakeBadge(_lastUpdateCheck == null ? "Pronto" : _lastUpdateCheck.UpdateAvailable ? "Atualização disponível" : "Atualizado", accentStyle: _lastUpdateCheck?.UpdateAvailable == true);
         Grid.SetColumn(statusBadge, 1);
         top.Children.Add(statusBadge);
         updSp.Children.Add(top);
@@ -750,25 +750,29 @@ public partial class MainWindow
         actBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         actBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        actBar.Children.Add(new TextBlock
+        var autoRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        autoRow.Children.Add(Gauges.CreateToggleSwitch(_pal, _autoCheckUpdatesOnStart, on =>
         {
-            Text = "Canal oficial verificado criptograficamente (SHA-256) • Zero envio de dados pessoais ou identificadores do PC.",
+            _autoCheckUpdatesOnStart = on;
+            try
+            {
+                if (on) File.Delete(PrefPath("noautoupdate"));
+                else File.WriteAllText(PrefPath("noautoupdate"), "1");
+            }
+            catch { }
+            BuildShellAndDraw();
+        }, "Verificar atualizações ao abrir o app"));
+        autoRow.Children.Add(new TextBlock
+        {
+            Text = "Verificar atualizações automaticamente ao abrir (aviso apenas dentro do app)",
             Foreground = _pal.TextSecondary,
             FontSize = 11.5,
             VerticalAlignment = VerticalAlignment.Center,
-            TextWrapping = TextWrapping.Wrap
+            Margin = new Thickness(8, 0, 12, 0)
         });
+        actBar.Children.Add(autoRow);
 
-        var checkBtn = MakePrimaryButton("rocket", "Verificar Atualizações", async () =>
-        {
-            _footerBar.Visibility = Visibility.Visible;
-            _footerStatus.Text = "Verificando atualizações via HTTPS TLS 1.2+…";
-            _footerProgress.IsIndeterminate = true;
-            _lastUpdateCheck = await UpdateService.CheckLatestReleaseAsync(currentRepo);
-            _footerProgress.IsIndeterminate = false;
-            _footerStatus.Text = _lastUpdateCheck.StatusMessage;
-            BuildShellAndDraw();
-        }, capsule: true, height: 32, fontSize: 12);
+        var checkBtn = MakePrimaryButton("rocket", _checkingUpdates ? "Verificando…" : "Verificar Atualizações", () => _ = CheckForUpdatesSilentlyAsync(userInitiated: true), capsule: true, height: 32, fontSize: 12);
         Grid.SetColumn(checkBtn, 1);
         actBar.Children.Add(checkBtn);
         updSp.Children.Add(actBar);

@@ -1,0 +1,232 @@
+using System;
+using System.Diagnostics;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
+using System.Windows.Shell;
+
+public partial class MainWindow
+{
+    // Always-visible Top Titlebar Update Button:
+    // - Neutral gray when up to date (calm, unobtrusive)
+    // - Glowing / pulsing crimson-violet pill when a newer release is available!
+    private UIElement MakeTitleBarUpdateButton()
+    {
+        bool hasUpdate = _lastUpdateCheck != null && _lastUpdateCheck.UpdateAvailable;
+
+        var content = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        content.Children.Add(VectorIcons.Create(hasUpdate ? "sparkle" : "rocket", hasUpdate ? Brushes.White : _pal.TextMuted, 11.5));
+        content.Children.Add(new TextBlock
+        {
+            Text = hasUpdate
+                ? $"Atualizar • v{_lastUpdateCheck.LatestVersion}"
+                : (_checkingUpdates ? "Verificando…" : "Atualizar"),
+            Foreground = hasUpdate ? Brushes.White : _pal.TextMuted,
+            FontSize = 11,
+            FontWeight = hasUpdate ? FontWeights.Bold : FontWeights.SemiBold,
+            Margin = new Thickness(5, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+
+        var pill = new Border
+        {
+            Background = hasUpdate ? _pal.PrimaryGrad : _pal.SubSurfaceBg,
+            BorderBrush = hasUpdate ? Brushes.Transparent : _pal.Border,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(999),
+            Padding = new Thickness(10, 3, 10, 3),
+            Margin = new Thickness(0, 4, 8, 4),
+            VerticalAlignment = VerticalAlignment.Center,
+            Cursor = Cursors.Hand,
+            ToolTip = hasUpdate
+                ? $"Nova versão disponível: v{_lastUpdateCheck.LatestVersion} (atual: v{Rules.AppVersion}). Clique para atualizar."
+                : $"Versão atual: v{Rules.AppVersion}. Clique para verificar atualizações no canal oficial.",
+            Child = content
+        };
+
+        // Smooth pulsing glow ONLY when an update is available!
+        if (hasUpdate)
+        {
+            var glow = new DropShadowEffect
+            {
+                Color = Color.FromRgb(0xFF, 0x2A, 0x54),
+                BlurRadius = 14,
+                ShadowDepth = 0,
+                Opacity = 0.85
+            };
+            pill.Effect = glow;
+
+            var glowAnim = new DoubleAnimation(8, 20, TimeSpan.FromMilliseconds(1100))
+            {
+                AutoReverse = true,
+                RepeatBehavior = RepeatBehavior.Forever,
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+            };
+            glow.BeginAnimation(DropShadowEffect.BlurRadiusProperty, glowAnim);
+
+            var opAnim = new DoubleAnimation(0.86, 1.0, TimeSpan.FromMilliseconds(1100))
+            {
+                AutoReverse = true,
+                RepeatBehavior = RepeatBehavior.Forever,
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+            };
+            pill.BeginAnimation(UIElement.OpacityProperty, opAnim);
+        }
+        else
+        {
+            pill.MouseEnter += (s, e) => { pill.BorderBrush = _pal.Accent; };
+            pill.MouseLeave += (s, e) => { pill.BorderBrush = _pal.Border; };
+        }
+
+        WindowChrome.SetIsHitTestVisibleInChrome(pill, true);
+        pill.MouseLeftButtonUp += (s, e) =>
+        {
+            e.Handled = true;
+            if (hasUpdate) _ = TriggerQuickUpdateDownloadAsync();
+            else _ = CheckForUpdatesSilentlyAsync(userInitiated: true);
+        };
+        return pill;
+    }
+
+    // In-App Notification Banner (never uses Windows system/toast notifications!)
+    private Border MakeInAppUpdateBanner()
+    {
+        var g = new Grid();
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var dot = new Border
+        {
+            Width = 9,
+            Height = 9,
+            CornerRadius = new CornerRadius(999),
+            Background = _pal.Accent,
+            Margin = new Thickness(0, 0, 10, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        dot.Effect = new DropShadowEffect { Color = Color.FromRgb(0xFF, 0x2A, 0x54), BlurRadius = 10, ShadowDepth = 0, Opacity = 0.9 };
+        left.Children.Add(dot);
+
+        var txt = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        txt.Children.Add(new TextBlock
+        {
+            Text = $"Nova atualização disponível: Ignite Pro v{_lastUpdateCheck.LatestVersion}",
+            Foreground = _pal.TextPrimary,
+            FontSize = 13,
+            FontWeight = FontWeights.Bold
+        });
+        txt.Children.Add(new TextBlock
+        {
+            Text = $"Versão atual: v{Rules.AppVersion} • Download direto com verificação SHA-256 automática (suas configurações são mantidas).",
+            Foreground = _pal.TextSecondary,
+            FontSize = 11
+        });
+        left.Children.Add(txt);
+        g.Children.Add(left);
+
+        var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        right.Children.Add(MakePrimaryButton("sparkle", "Atualizar Agora", () => _ = TriggerQuickUpdateDownloadAsync(), capsule: true, height: 29, fontSize: 11.5));
+
+        var detailsBtn = MakeSecondaryButton("Detalhes", () =>
+        {
+            _settingsTab = 1;
+            Navigate(AppPage.Settings);
+        }, 29, 11.5);
+        detailsBtn.Margin = new Thickness(6, 0, 0, 0);
+        right.Children.Add(detailsBtn);
+
+        var dismissBtn = MakeSecondaryButton("✕", () =>
+        {
+            _updateBannerDismissed = true;
+            BuildShellAndDraw();
+        }, 29, 11.5);
+        dismissBtn.Margin = new Thickness(6, 0, 0, 0);
+        dismissBtn.ToolTip = "Ocultar aviso nesta sessão (o botão no topo continua brilhando)";
+        right.Children.Add(dismissBtn);
+
+        Grid.SetColumn(right, 1);
+        g.Children.Add(right);
+
+        var card = MakeCard(g, new Thickness(14, 9, 14, 9));
+        card.BorderBrush = _pal.Accent;
+        card.Margin = new Thickness(0, 0, 0, 12);
+        return card;
+    }
+
+    private async Task CheckForUpdatesSilentlyAsync(bool userInitiated)
+    {
+        if (_checkingUpdates) return;
+        _checkingUpdates = true;
+        if (userInitiated)
+        {
+            _footerBar.Visibility = Visibility.Visible;
+            _footerStatus.Text = "Verificando atualizações no canal oficial (HTTPS TLS 1.2+)…";
+            _footerProgress.IsIndeterminate = true;
+            BuildShellAndDraw();
+        }
+
+        string repo = UpdateService.LoadConfiguredRepo(Engine.Root);
+        var res = await UpdateService.CheckLatestReleaseAsync(repo);
+
+        _checkingUpdates = false;
+        _lastUpdateCheck = res;
+
+        if (userInitiated)
+        {
+            _footerProgress.IsIndeterminate = false;
+            _footerStatus.Text = res.StatusMessage;
+            if (res.UpdateAvailable) _updateBannerDismissed = false;
+            BuildShellAndDraw();
+            if (!res.UpdateAvailable)
+                Notify(res.StatusMessage, "Ignite Pro • Atualizações");
+        }
+        else if (res.UpdateAvailable)
+        {
+            // Quietly light up the glowing topbar button + in-app banner ONLY (never Windows OS notification!)
+            _updateBannerDismissed = false;
+            BuildShellAndDraw();
+        }
+    }
+
+    private async Task TriggerQuickUpdateDownloadAsync()
+    {
+        if (_lastUpdateCheck == null || !_lastUpdateCheck.UpdateAvailable) return;
+        if (string.IsNullOrEmpty(_lastUpdateCheck.InstallerDownloadUrl))
+        {
+            _settingsTab = 1;
+            Navigate(AppPage.Settings);
+            return;
+        }
+
+        if (!AskConfirm(
+            $"Atualizar o Ignite Pro para a versão v{_lastUpdateCheck.LatestVersion}?\n\n" +
+            $"• Arquivo oficial: {_lastUpdateCheck.InstallerFileName}\n" +
+            "• Integridade verificada automaticamente via SHA-256 antes de instalar.\n" +
+            "• Suas configurações, perfis de jogos e histórico serão mantidos.\n\n" +
+            "Baixar e verificar agora?")) return;
+
+        _footerBar.Visibility = Visibility.Visible;
+        _footerStatus.Text = $"Baixando v{_lastUpdateCheck.LatestVersion} e verificando hash SHA-256…";
+        _footerProgress.IsIndeterminate = true;
+        var (ok, path, msg) = await UpdateService.DownloadAndVerifyInstallerAsync(_lastUpdateCheck);
+        _footerProgress.IsIndeterminate = false;
+        _footerStatus.Text = msg;
+
+        if (!ok)
+        {
+            MessageBox.Show(this, msg, "Ignite Pro • Verificação de Segurança", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        if (AskConfirm(msg + "\n\nFechar o Ignite Pro e executar o instalador atualizado agora?"))
+        {
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            Close();
+        }
+    }
+}

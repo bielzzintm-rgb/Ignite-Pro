@@ -20,10 +20,10 @@ using Forms = System.Windows.Forms;
 using static Engine;
 using static Rules;
 
-[assembly: System.Reflection.AssemblyVersion("7.0.3.7")]
-[assembly: System.Reflection.AssemblyFileVersion("7.0.3.7")]
+[assembly: System.Reflection.AssemblyVersion("7.0.3.8")]
+[assembly: System.Reflection.AssemblyFileVersion("7.0.3.8")]
 [assembly: System.Reflection.AssemblyProduct("Ignite Pro")]
-[assembly: System.Reflection.AssemblyTitle("Ignite Pro 7.0 Preview 3.7")]
+[assembly: System.Reflection.AssemblyTitle("Ignite Pro 7.0 Preview 3.8")]
 
 public enum AppPage
 {
@@ -86,6 +86,9 @@ public partial class MainWindow : Window
     private bool _guides = true;
     private bool _notifications = true;
     private bool _gamerAutoRedTheme = true;
+    private bool _autoCheckUpdatesOnStart = true;
+    private bool _checkingUpdates;
+    private bool _updateBannerDismissed;
     private bool _lightModeSampling;
     private CancellationTokenSource _batchCts;
 
@@ -300,6 +303,10 @@ public partial class MainWindow : Window
                     RunSingleTask("Inicialização automática do Ignite Pro", () => Engine.Change("start", "1", "Inicialização automática do Ignite Pro"));
                 }
             }
+
+            // Silent in-app update check on startup (never sends Windows OS notifications; zero personal data!)
+            if (_autoCheckUpdatesOnStart)
+                _ = CheckForUpdatesSilentlyAsync(userInitiated: false);
         };
     }
 
@@ -313,6 +320,7 @@ public partial class MainWindow : Window
             _guides = !File.Exists(PrefPath("noguides"));
             _notifications = !File.Exists(PrefPath("nonotify"));
             _gamerAutoRedTheme = !File.Exists(PrefPath("nogamerred"));
+            _autoCheckUpdatesOnStart = !File.Exists(PrefPath("noautoupdate"));
 
             if (Engine.GamerModeActive)
             {
@@ -502,6 +510,7 @@ public partial class MainWindow : Window
         tbGrid.Children.Add(leftTitle);
 
         var winControls = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Stretch };
+        winControls.Children.Add(MakeTitleBarUpdateButton());
         winControls.Children.Add(MakeCaptionBtn("─", "Minimizar", () => WindowState = WindowState.Minimized, false));
         winControls.Children.Add(MakeCaptionBtn("□", "Maximizar ou Restaurar", () => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized, false));
         winControls.Children.Add(MakeCaptionBtn("✕", "Fechar", () => Close(), true));
@@ -656,6 +665,10 @@ public partial class MainWindow : Window
         _footerBar.Child = footGrid;
         Grid.SetRow(_footerBar, 2);
         _rootGrid.Children.Add(_footerBar);
+
+        // In-App Update Notification Banner (ONLY inside the app, never Windows OS notifications!)
+        if (_lastUpdateCheck != null && _lastUpdateCheck.UpdateAvailable && !_updateBannerDismissed)
+            _body.Children.Add(MakeInAppUpdateBanner());
 
         // Dispatch to diversified dedicated view
         switch (_page)
@@ -1241,7 +1254,7 @@ public partial class MainWindow : Window
             UpdateLayout();
             SaveVisualPng(Path.Combine(outDir, ss.file));
         }
-        // Capture real maximized window to prove WM_GETMINMAXINFO never clips Seletor de Temas!
+        // Capture real maximized window + Update button states (gray vs glowing + in-app banner!)
         WindowState = WindowState.Maximized;
         _theme = AppTheme.Dark;
         _page = AppPage.Settings;
@@ -1252,6 +1265,33 @@ public partial class MainWindow : Window
         UpdateLayout();
         SaveVisualPng(Path.Combine(outDir, "23-Maximizado-TemaEscuro-ModoGamer.png"));
         WindowState = WindowState.Normal;
+
+        // State 1: Normal gray update button (up to date)
+        _lastUpdateCheck = null;
+        _updateBannerDismissed = false;
+        _theme = AppTheme.Dark;
+        _page = AppPage.Dashboard;
+        BuildShellAndDraw();
+        UpdateLayout();
+        await Task.Delay(400);
+        SaveVisualPng(Path.Combine(outDir, "26-Atualizacao-Normal-Cinza.png"));
+
+        // State 2: Glowing update button + In-App notification banner (previewing update available)
+        _lastUpdateCheck = new UpdateCheckResult
+        {
+            Success = true,
+            UpdateAvailable = true,
+            CurrentVersion = Rules.AppVersion,
+            LatestVersion = "7.0.4.0",
+            InstallerFileName = "IgnitePro-7.0-Preview3-Setup-x64.exe",
+            StatusMessage = "Nova versão disponível: v7.0.4.0 (atual: v" + Rules.AppVersion + ")."
+        };
+        _updateBannerDismissed = false;
+        BuildShellAndDraw();
+        UpdateLayout();
+        await Task.Delay(450);
+        SaveVisualPng(Path.Combine(outDir, "27-Atualizacao-Disponivel-Brilhando.png"));
+        _lastUpdateCheck = null;
         _settingsTab = 0;
     }
 
