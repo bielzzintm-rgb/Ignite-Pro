@@ -1,0 +1,54 @@
+Ignite Pro 7.0 | Preview 3.2 (7.0.3.2) — Windows 10/11 x64 (.NET Framework 4.8+)
+================================================================================
+Aplicativo nativo C# WPF focado em desempenho real, telemetria sem driver de
+kernel, arquitetura modular em 12 telas dedicadas, Modo Gamer Global em vermelho,
+Desinstalador de Apps & Microsoft Edge, Executor de Scripts (.ps1/.bat),
+Atualizador Seguro via GitHub (SHA-256) e conformidade integral com a LGPD.
+
+NOVIDADES DA VERSÃO 7.0.3.2 (PREVIEW 3.2):
+- Nova aba dedicada "Scripts (.ps1/.bat)" em Controle:
+  * Ambiente 100% limpo (sem scripts pré-selecionados) para escrever, colar ou
+    importar arquivos .ps1 (PowerShell) ou .bat (Batch) do computador.
+  * Botão Executar (Run) com saída ao vivo (stdout/stderr) no console integrado,
+    botão Parar, Salvar, Limpar e opção de executar como Admin (UAC).
+- Canal oficial de atualizações configurado com verificação SHA-256 (LGPD).
+
+NOVIDADES DA VERSÃO 7.0.3.1 (PREVIEW 3.1):
+- Instalador & Desinstalador Redesenhados (Padrão UX/UI):
+  * Arte visual exclusiva de instalação (carmesim/violeta) e desinstalação
+    tranquila (azul-ardósia) alinhada ao Design System do Ignite Pro.
+  * Escolha de componentes (atalhos opcionais, inicialização na bandeja opt-in),
+    escolha livre da pasta de instalação e botão "Executar o Ignite Pro agora"
+    (iniciando como usuário padrão, sem elevação indevida).
+  * Desinstalador guiado no mesmo padrão visual com opção LGPD (desmarcada por
+    padrão) para preservar ou apagar permanentemente os dados locais.
+- Atualizador Seguro pelo GitHub (Configurações > Atualizações & LGPD):
+  * 100% sob demanda (nunca acessa a internet em segundo plano sem seu clique).
+  * Zero telemetria pessoal ou identificadores de hardware enviados (LGPD).
+  * Validação estrita de domínios oficiais do GitHub (TLS 1.2+) e conferência
+    criptográfica obrigatória de SHA-256 antes de executar qualquer instalador.
+- Configurações Detalhadas (4 Sub-abas):
+  * Geral & Aparência: temas, guias visuais, notificações e modo leve.
+  * Atualizações & LGPD: verificação no GitHub, repositório configurável e
+    painel transparente de conformidade LGPD/OWASP.
+  * Meu Computador (Peças): leitura real do seu hardware (CPU, GPU, módulos de
+    RAM, Placa-Mãe/BIOS, Discos Físicos e Sistema) explicando o papel de cada
+    peça e o que o Ignite Pro otimiza nela.
+  * Sobre & Wiki: apresentação clara do aplicativo e enciclopédia pesquisável
+    com explicações técnicas de todas as funções.
+
+ARQUITETURA EM 11 TELAS (4 CATEGORIAS):
+- MONITORAMENTO: Dashboard | Gaming Mode (com perfis .cfg e categorias por jogo)
+- OTIMIZAÇÃO: Energia & CPU | Memory Cleaner | Disk Optimizer
+- SISTEMA & APPS: Desinstalar Apps (incluindo Microsoft Edge preservando WebView2)
+  | Processos (Master-Detail + EcoQoS) | Serviços (SCM completo) | Inicialização
+- CONTROLE: Histórico (Diário Transacional v2) | Configurações, Atualizações & Wiki
+
+PRIVACIDADE, SEGURANÇA E AVISOS:
+- Conformidade LGPD (Art. 6º, 46 e 49): dados de preferências, histórico e perfis
+  ficam exclusivamente em %LOCALAPPDATA%\IgnitePro7 no seu próprio computador.
+- Interface roda sempre como usuário padrão (asInvoker); elevação UAC ocorre
+  apenas quando você confirma uma ação administrativa específica.
+- Versão Preview 3.1 sem certificado digital comercial EV/OV (não assinada).
+- Nenhuma otimização é aplicada automaticamente durante a instalação ou ao trocar
+  apenas o tema visual no rodapé.

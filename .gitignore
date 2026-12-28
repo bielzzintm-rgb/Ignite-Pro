@@ -1,0 +1,9 @@
+bin/
+obj/
+*.exe
+*.pdb
+*.user
+*.suo
+*.log
+.vs/
+capturas_reais*/

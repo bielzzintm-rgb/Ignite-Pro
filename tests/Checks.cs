@@ -1,0 +1,176 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using static Rules;
+
+class Checks
+{
+    static int count;
+    static void Check(bool ok, string test)
+    {
+        if (!ok) throw new Exception("FALHOU: " + test);
+        Console.WriteLine("OK  " + test);
+        count++;
+    }
+
+    static void Main()
+    {
+        // --- 21 Baseline Rules Tests ---
+        Check(GuidOK(Plan), "Identificador de plano");
+        Check(!GuidOK("abc /delete"), "Parâmetro inválido");
+        Check(!Allowed("Microsoft.WindowsStore"), "Loja protegida");
+        Check(!Allowed("WinDefend"), "Defender protegido");
+        Check(!Allowed("wuauserv"), "Windows Update protegido");
+        Check(!Allowed("Spooler"), "Impressão preservada");
+        Check(!Allowed("Microsoft.DesktopAppInstaller"), "Instalador protegido");
+        Check(!Allowed("Microsoft.VCLibs.140.00"), "Bibliotecas preservadas");
+        Check(Apps.Count == 16, "Catálogo com 16 apps");
+        Check(Apps.Keys.Count(x => Default(x, 0)) == 3, "Perfil básico");
+        Check(!Default("Microsoft.GamingApp", 0), "Xbox desmarcado");
+        Check(!Default("Microsoft.MicrosoftStickyNotes", 2), "Notas desmarcadas");
+        Check(!Options.Keys.Any(x => Default(x, 0)), "Preferências preservadas no perfil básico");
+        Check(Options.Keys.All(x => Default(x, 1)), "Preferências no equilibrado");
+        Check(!Services.Keys.Any(x => Default(x, 2)), "Serviços exigem seleção manual");
+        Check(Filter(new[] { "WinDefend", "Fax", "Fax", "\\bad" }).SequenceEqual(new[] { "Fax" }), "Filtragem e deduplicação");
+        Check(!CanUndo("3", "2"), "Conflito externo");
+        Check(CanUndo("3", "3"), "Estado compatível");
+        Check(Percent(130) == "100%", "Limite superior");
+        Check(Percent(-10) == "0%", "Limite inferior");
+        Check(Percent(double.NaN) == "—", "Leitura ausente");
+
+        // --- P0 #5 Explicit Basic Defaults & Reordered/Missing Catalog (R19, R20) ---
+        var reordered = new[] { "Microsoft.GamingApp", "Microsoft.BingWeather", "Microsoft.BingNews", "Microsoft.MicrosoftSolitaireCollection" };
+        var picked = reordered.Where(x => Default(x, 0)).ToArray();
+        Check(picked.Length == 2 && picked.Contains("Microsoft.BingNews") && picked.Contains("Microsoft.MicrosoftSolitaireCollection"),
+            "R20: Reordenar catálogo e remover Clipchamp seleciona apenas os demais IDs básicos");
+        Check(Filter(new[] { "Unknown.App", "../evil", "Clipchamp.Clipchamp", "Clipchamp.Clipchamp" }).SequenceEqual(new[] { "Clipchamp.Clipchamp" }),
+            "R19: ID desconhecido ou duplicado no perfil é rejeitado");
+
+        // --- P0 #4 Strict Elevation Allowlist & Power/Service/DNS Validation ---
+        Check(AllowedElevationActions.Contains("gamer_on") && AllowedElevationActions.Contains("gamer_off"), "Broker permite gamer_on/gamer_off");
+        Check(AllowedElevationActions.Contains("edge_uninstall") && AllowedElevationActions.Contains("edge_block_reinstall"), "Broker permite edge_uninstall e edge_block_reinstall");
+        Check(!AllowedElevationActions.Contains("cmd") && !AllowedElevationActions.Contains("shell"), "Broker bloqueia shell livre");
+        Check(ValidPowerValue("CPMINCORES", 100) && !ValidPowerValue("CPMINCORES", 150), "Validação CPMINCORES 0..100");
+        Check(ValidPowerValue("PERFBOOSTMODE", 2) && !ValidPowerValue("PERFBOOSTMODE", 9), "Validação PERFBOOSTMODE 0..6");
+        Check(ValidPowerValue("PROCFREQMAX", 0) && !ValidPowerValue("PROCFREQMAX", -1), "Validação PROCFREQMAX 0 (deslimitado)");
+        Check(ValidServiceStartMode("Fax", "4") && ValidServiceStartMode("Fax", "3") && !ValidServiceStartMode("Fax", "2"), "Serviço só aceita Manual/Desativado");
+        Check(!ValidServiceStartMode("WinDefend", "4") && IsProtectedService("vgc") && IsProtectedService("EasyAntiCheat"), "Serviços críticos e anti-cheat protegidos");
+        Check(IsProtectedProcess("System") && IsProtectedProcess("MsMpEng") && IsProtectedProcess("IgnitePro") && IsProtectedProcess("vgc"), "Processos críticos/anti-cheat/Ignite protegidos");
+        Check(SafeAdapterName("Ethernet") && SafeAdapterName("Wi-Fi") && !SafeAdapterName("Ethernet & calc.exe"), "Sanitização de nome de adaptador DNS");
+
+        // --- P0 #3 Dependency Graph Batch Execution & Cancellation (U43) ---
+        var batchLog = new List<string>();
+        var steps = new List<BatchStep>
+        {
+            new BatchStep { Id = "A", Name = "Plano", Work = () => { batchLog.Add("A"); throw new UnauthorizedAccessException("UAC negado"); } },
+            new BatchStep { Id = "B", Name = "Núcleos (depende de A)", DependsOnId = "A", Work = () => { batchLog.Add("B"); return new StepOutcome { Status = StepStatus.Applied }; } },
+            new BatchStep { Id = "C", Name = "Independente", Work = () => { batchLog.Add("C"); return new StepOutcome { Status = StepStatus.Applied, Message = "OK" }; } }
+        };
+        var res = DependencyBatchExecutor.Execute(steps);
+        Check(res[0].Status == StepStatus.Refused, "S07: UAC negado resulta em Recusado");
+        Check(res[1].Status == StepStatus.Skipped && !batchLog.Contains("B"), "P0 #3: Etapa dependente pulada após recusa");
+        Check(res[2].Status == StepStatus.Applied && batchLog.Contains("C"), "P0 #3: Etapa independente continua normalmente");
+
+        int cancelCounter = 0;
+        var cancelSteps = new List<BatchStep>
+        {
+            new BatchStep { Id = "1", Name = "Um", Work = () => { cancelCounter++; return new StepOutcome { Status = StepStatus.Applied }; } },
+            new BatchStep { Id = "2", Name = "Dois", Work = () => { cancelCounter++; return new StepOutcome { Status = StepStatus.Applied }; } }
+        };
+        var cancelRes = DependencyBatchExecutor.Execute(cancelSteps, isCancelled: () => cancelCounter >= 1);
+        Check(cancelRes[0].Status == StepStatus.Applied && cancelRes[1].Status == StepStatus.Skipped && cancelCounter == 1,
+            "U43: Cancelar lote entre itens preserva concluído e não inicia o próximo");
+
+        // --- P0 #1 & #2 Transactional Journal, Checksum, Backup Recovery, Target Chaining & Indeterminate Lock (R21, R22, R23) ---
+        string tmpDir = Path.Combine(Path.GetTempPath(), "IgniteProTest_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            string jPath = Path.Combine(tmpDir, "history.dat");
+            var store = new JournalStore(jPath, "MACH1", "S-1-5-21-USER1");
+            store.Load();
+
+            // Apply A and B on independent targets, undo A while B remains intact (R22)
+            var eA = store.RecordIntent("SoftLandingEnabled", "change", "Dicas", "DWord", "1", "0", "User", "b1", 1);
+            store.Complete(eA, "0", "Aplicado");
+            var eB = store.RecordIntent("SystemPaneSuggestionsEnabled", "change", "Sugestões", "DWord", "1", "0", "User", "b1", 2);
+            store.Complete(eB, "0", "Aplicado");
+            Check(store.ValidateUndoOrder(eA, "0") == null, "R22: Desfazer A é permitido com B independente ativo");
+            store.Complete(eA, "1", "Restaurado");
+            Check(eB.Status == "Aplicado", "R22: B permanece inalterado após desfazer A");
+
+            // Out-of-order undo on the SAME target must be refused (P0 #1)
+            var eT1 = store.RecordIntent("CPMINCORES", "change", "Núcleos 50%", "Int", "10", "50", "Machine", "b2", 1);
+            store.Complete(eT1, "50", "Aplicado");
+            var eT2 = store.RecordIntent("CPMINCORES", "change", "Núcleos 100%", "Int", "50", "100", "Machine", "b3", 1);
+            store.Complete(eT2, "100", "Aplicado");
+            Check(store.ValidateUndoOrder(eT1, "100") != null, "P0 #1: Reversão fora de ordem no mesmo alvo recusada");
+            Check(store.ValidateUndoOrder(eT2, "100") == null, "P0 #1: Reversão da operação mais recente no alvo permitida");
+
+            // External modification conflict refused (S08)
+            Check(store.ValidateUndoOrder(eT2, "75") != null, "S08: Alteração externa detectada recusa reversão");
+
+            // Indeterminate state blocks duplicate write on same target until reconciled (R23)
+            var eInd = store.RecordIntent("Fax", "change", "Fax", "String", "3", "4", "Machine", "b4", 1);
+            store.Complete(eInd, "", "Aguardando verificação");
+            bool blocked = false;
+            try { store.RecordIntent("Fax", "change", "Fax 2", "String", "3", "4", "Machine", "b5", 1); }
+            catch (InvalidOperationException) { blocked = true; }
+            Check(blocked, "R23: Estado indeterminado bloqueia nova escrita no mesmo alvo até reconciliação");
+            store.Complete(eInd, "3", "Restaurado");
+
+            // Corrupted primary journal recovers automatically from .bak (R21)
+            File.WriteAllText(jPath, "CORRUPTED_TRUNCATED_LINE#deadbeef\n");
+            var store2 = new JournalStore(jPath, "MACH1", "S-1-5-21-USER1");
+            store2.Load();
+            Check(store2.RecoveredFromBackup && store2.Entries.Count >= 4, "R21: Diário corrompido recuperado automaticamente do backup .bak");
+
+            // Tampered checksum line rejected
+            Check(!JournalEntry.TryDecode(eB.Encode().Replace("#", "#0"), out _), "P0 #2: Linha adulterada com checksum inválido é rejeitada");
+
+            // Cross-machine/cross-user undo blocked
+            var otherMach = new JournalStore(jPath, "OTHER_PC", "S-1-5-21-USER1");
+            otherMach.Load();
+            Check(otherMach.ValidateUndoOrder(otherMach.Entries.First(x => x.TargetId == "SystemPaneSuggestionsEnabled"), "0") != null,
+                "P0 #1: Reversão bloqueada em identidade de máquina divergente");
+
+            // --- D36 / OWASP / LGPD: Secure GitHub Releases Updater Tests ---
+            Check(UpdateService.IsValidRepoSlug("example-org/Ignite-Pro") && UpdateService.IsValidRepoSlug("example-user/ignite_pro.7"),
+                "D36: Slug de repositório GitHub válido aceito");
+            Check(!UpdateService.IsValidRepoSlug("evil/repo/../../etc") && !UpdateService.IsValidRepoSlug("owner/repo?x=1") && !UpdateService.IsValidRepoSlug("owner/repo & calc"),
+                "D36: Slug com path traversal ou injeção rejeitado");
+            Check(UpdateService.IsTrustedUpdateUrl("https://api.github.com/repos/IgnitePro-PC/Ignite-Pro/releases/latest") &&
+                  UpdateService.IsTrustedUpdateUrl("https://objects.githubusercontent.com/github-production-release-asset/setup.exe") &&
+                  UpdateService.IsTrustedUpdateUrl("https://release-assets.githubusercontent.com/file.exe"),
+                "D36: Domínios oficiais GitHub HTTPS permitidos pela allowlist");
+            Check(!UpdateService.IsTrustedUpdateUrl("http://github.com/IgnitePro-PC/Ignite-Pro/releases/download/v7/setup.exe") &&
+                  !UpdateService.IsTrustedUpdateUrl("https://evil.com/github.com/setup.exe") &&
+                  !UpdateService.IsTrustedUpdateUrl("https://github.com.attacker.net/setup.exe"),
+                "D36: HTTP inseguro e domínios externos/spoofed bloqueados pela allowlist");
+            Check(UpdateService.IsNewerVersion("7.0.3.1", "v7.0.4.0") && UpdateService.IsNewerVersion("7.0.3.1", "7.1.0"),
+                "Updater: Detecção de versão remota mais nova (SemVer)");
+            Check(!UpdateService.IsNewerVersion("7.0.3.1", "7.0.3.1") && !UpdateService.IsNewerVersion("7.0.3.1", "7.0.3.0"),
+                "Updater: Impede downgrade ou reinstalação da mesma versão");
+
+            string fakeSetup = Path.Combine(tmpDir, "IgnitePro-7.0-Preview3-Setup-x64.exe");
+            File.WriteAllText(fakeSetup, "IGNITE_PRO_VALID_PAYLOAD_V7031");
+            string realHash = UpdateService.ComputeFileSha256(fakeSetup);
+            string shaManifest = $"{realHash}  IgnitePro-7.0-Preview3-Setup-x64.exe\n0000000000000000000000000000000000000000000000000000000000000000  other.exe\n";
+            Check(string.Equals(UpdateService.ExtractExpectedHash(shaManifest, "IgnitePro-7.0-Preview3-Setup-x64.exe"), realHash, StringComparison.OrdinalIgnoreCase),
+                "D36: Parser de SHA256.txt extrai hash exato do arquivo alvo");
+            Check(UpdateService.VerifySha256File(fakeSetup, realHash),
+                "D36: Verificação criptográfica SHA-256 aprova pacote íntegro");
+
+            File.AppendAllText(fakeSetup, "TAMPERED_BYTE");
+            Check(!UpdateService.VerifySha256File(fakeSetup, realHash),
+                "D36: Verificação criptográfica SHA-256 REJEITA pacote adulterado");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, true); } catch { }
+        }
+
+        Console.WriteLine($"\nTOTAL: {count} testes automatizados aprovados com sucesso!");
+    }
+}

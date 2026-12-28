@@ -1,0 +1,601 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Security.Principal;
+using System.Text.RegularExpressions;
+using System.Threading;
+using Microsoft.Win32;
+using static Rules;
+
+public class StartupEntryItem
+{
+    public string Name { get; set; }
+    public string Command { get; set; }
+    public string Scope { get; set; } // "Minha conta (HKCU)" or "Computador (HKLM)"
+    public RegistryValueKind ValueKind { get; set; } = RegistryValueKind.String;
+    public bool IsEnabled { get; set; } = true;
+    public bool IsProtected { get; set; }
+    public bool CanToggle { get; set; }
+    public string ImpactHint { get; set; } = "Moderado";
+}
+
+public class GameProfileItem
+{
+    public string Name { get; set; }
+    public string ExePath { get; set; }
+    public bool AutoBoost { get; set; } = true;
+    public bool IsDetectedAuto { get; set; }
+}
+
+public static class Engine
+{
+    public static string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "IgnitePro7");
+    public static string Self = Process.GetCurrentProcess().MainModule.FileName;
+    public static string HistoryPath => Path.Combine(Root, "history.dat");
+    public static JournalStore Journal { get; private set; }
+    public static List<JournalEntry> Log => Journal?.Entries ?? new List<JournalEntry>();
+
+    public const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    public const string TipsKey = @"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager";
+    public const string GameBarKey = @"Software\Microsoft\GameBar";
+    public static string StartCmd => "\"" + Self + "\" --tray";
+
+    public static bool GamerModeActive { get; private set; }
+    public static int SilencedBackgroundCount { get; private set; }
+
+    public static void Init()
+    {
+        Directory.CreateDirectory(Root);
+        Journal = new JournalStore(HistoryPath);
+        Journal.Load();
+        try
+        {
+            var p = PowerEngine.ReadSnapshot();
+            GamerModeActive = p.IsGamerBoostFullyActive;
+        }
+        catch { }
+    }
+
+    public static bool IsCurrentProcessAdmin()
+    {
+        try
+        {
+            using (var id = WindowsIdentity.GetCurrent())
+                return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
+        }
+        catch { return false; }
+    }
+
+    public static string Cmd(string exe, string args, int timeoutMs = 30000)
+    {
+        string fullExe = Path.IsPathRooted(exe) ? exe : Path.Combine(Environment.SystemDirectory, exe);
+        var pi = new ProcessStartInfo(fullExe, args)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        using (var p = Process.Start(pi))
+        {
+            var output = p.StandardOutput.ReadToEndAsync();
+            var err = p.StandardError.ReadToEndAsync();
+            if (!p.WaitForExit(timeoutMs))
+            {
+                // P0 #2: Timeout does NOT prove process exited -> signal indeterminate!
+                throw new TimeoutException($"Tempo excedido ({timeoutMs / 1000}s). Estado indeterminado; reconcilie no Histórico antes de repetir.");
+            }
+            if (p.ExitCode != 0)
+            {
+                string errText = err.Result?.Trim();
+                throw new InvalidOperationException(string.IsNullOrEmpty(errText)
+                    ? "O Windows recusou a solicitação ou o recurso está indisponível."
+                    : errText);
+            }
+            return output.Result.Trim();
+        }
+    }
+
+    public static string PS(string script, int timeoutMs = 90000) =>
+        Cmd(@"WindowsPowerShell\v1.0\powershell.exe",
+            "-NoLogo -NoProfile -NonInteractive -Command \"$ErrorActionPreference='Stop'; " + script + "\"",
+            timeoutMs);
+
+    public static HashSet<string> InstalledApps() =>
+        new HashSet<string>(
+            PS("Get-AppxPackage | Select-Object -ExpandProperty Name")
+                .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries),
+            StringComparer.OrdinalIgnoreCase);
+
+    // Check if target preference is locked by Enterprise / Group Policy (R18)
+    public static bool IsManagedByPolicy(string optionKey)
+    {
+        try
+        {
+            using (var pol = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Policies\Microsoft\Windows\CloudContent"))
+            {
+                if (pol != null && pol.GetValue("DisableWindowsConsumerFeatures") != null)
+                    return true;
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    // Read registry DWORD without expanding environment strings and preserving absent state "-" (R17/R18)
+    public static (string value, string valueType) ReadRegDword(string path, string key)
+    {
+        using (var k = Registry.CurrentUser.OpenSubKey(path))
+        {
+            if (k == null || k.GetValue(key, null, RegistryValueOptions.DoNotExpandEnvironmentNames) == null)
+                return ("-", "Absent");
+            var kind = k.GetValueKind(key);
+            if (kind != RegistryValueKind.DWord)
+                throw new InvalidOperationException($"Tipo inesperado no Registro ({kind}) para '{key}'. Escrita bloqueada.");
+            return (Convert.ToString(k.GetValue(key)), "DWord");
+        }
+    }
+
+    public static string ReadState(string key)
+    {
+        if (Apps.ContainsKey(key)) return InstalledApps().Contains(key) ? "1" : "0";
+        if (Options.ContainsKey(key)) return ReadRegDword(TipsKey, key).value;
+        if (Services.ContainsKey(key)) return ServiceManager.InspectByName(key).StartTypeCode;
+        if (key == "plan") return PowerEngine.GetActiveSchemeGuid().ToString("D");
+        if (AllowedPowerKeys.Contains(key))
+        {
+            var (sub, set) = PowerEngine.ResolvePowerKey(key);
+            var active = PowerEngine.GetActiveSchemeGuid();
+            var v = PowerEngine.ReadAcValue(active, sub, set);
+            return v.HasValue ? v.Value.ToString() : "-";
+        }
+        if (key == "gamemode_win") return ReadRegDword(GameBarKey, "AutoGameModeEnabled").value;
+        if (key == "start")
+        {
+            using (var k = Registry.CurrentUser.OpenSubKey(RunKey))
+            {
+                var raw = k?.GetValue("IgnitePro", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+                return string.Equals(raw, StartCmd, StringComparison.OrdinalIgnoreCase) ? "1" : "0";
+            }
+        }
+        if (key == "edge_block_reinstall")
+        {
+            return AppUninstaller.InspectMicrosoftEdge().ReinstallBlocked ? "1" : "0";
+        }
+        if (key.StartsWith("startup_hkcu:", StringComparison.OrdinalIgnoreCase))
+        {
+            string valName = key.Substring("startup_hkcu:".Length);
+            using (var k = Registry.CurrentUser.OpenSubKey(RunKey))
+            {
+                var raw = k?.GetValue(valName, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+                return raw ?? "-";
+            }
+        }
+        if (key.StartsWith("dns:", StringComparison.OrdinalIgnoreCase))
+        {
+            string adapter = key.Substring(4);
+            var ni = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+                .FirstOrDefault(n => string.Equals(n.Name, adapter, StringComparison.OrdinalIgnoreCase));
+            if (ni == null) return "-";
+            var ips = ni.GetIPProperties().DnsAddresses.Select(x => x.ToString()).ToArray();
+            return ips.Length == 0 ? "dhcp" : string.Join(",", ips);
+        }
+        throw new InvalidOperationException("Item não reconhecido no catálogo: " + key);
+    }
+
+    // P0 #4: Strictly allowlisted elevation broker. UI never runs elevated; broker re-reads state and rejects unknown/tampered ops!
+    public static void Elevate(params string[] brokerArgs)
+    {
+        if (brokerArgs == null || brokerArgs.Length == 0 || !AllowedElevationActions.Contains(brokerArgs[0]))
+            throw new InvalidOperationException("Ação elevada não permitida pelo catálogo.");
+
+        if (IsCurrentProcessAdmin())
+        {
+            int rc = Admin(new[] { "--apply" }.Concat(brokerArgs).ToArray());
+            if (rc != 0) throw new UnauthorizedAccessException("Operação recusada na verificação administrativa (código " + rc + ").");
+            return;
+        }
+
+        string quoted = "--apply " + string.Join(" ", brokerArgs.Select(QuoteArg));
+        try
+        {
+            using (var p = Process.Start(new ProcessStartInfo(Self, quoted) { UseShellExecute = true, Verb = "runas" }))
+            {
+                if (p == null) throw new UnauthorizedAccessException("Não foi possível iniciar o processo elevado.");
+                if (!p.WaitForExit(45000))
+                    throw new TimeoutException("Tempo excedido na operação elevada. Reconcilie o estado no Histórico.");
+                if (p.ExitCode != 0)
+                    throw new UnauthorizedAccessException("Alteração recusada ou incompatível (código " + p.ExitCode + ").");
+            }
+        }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            throw new UnauthorizedAccessException("Autorização UAC cancelada pelo usuário. Nenhuma alteração foi feita.");
+        }
+    }
+
+    private static string QuoteArg(string s) => "\"" + (s ?? "").Replace("\"", "") + "\"";
+
+    public static int Admin(string[] a)
+    {
+        try
+        {
+            if (a == null || a.Length < 2 || a[0] != "--apply") return 2;
+            string action = a[1];
+            if (!AllowedElevationActions.Contains(action)) return 2;
+
+            if (action == "plan" && a.Length == 4)
+            {
+                string oldG = a[2], newG = a[3];
+                if (!GuidOK(oldG) || !GuidOK(newG)) return 2;
+                var oldGuid = new Guid(oldG);
+                var newGuid = new Guid(newG);
+                if (newGuid == new Guid(Plan))
+                    return PowerEngine.ApplyIgnitePlanElevated(oldGuid, false) ? 0 : 1;
+                if (oldGuid == new Guid(Plan))
+                    return PowerEngine.RestorePlanElevated(oldGuid, newGuid) ? 0 : 1;
+                return 2;
+            }
+            if (action == "gamer_on" && a.Length == 3)
+            {
+                if (!GuidOK(a[2])) return 2;
+                return PowerEngine.ApplyIgnitePlanElevated(new Guid(a[2]), true) ? 0 : 1;
+            }
+            if (action == "gamer_off" && a.Length == 4)
+            {
+                if (!GuidOK(a[2]) || !GuidOK(a[3])) return 2;
+                return PowerEngine.RestorePlanElevated(new Guid(a[2]), new Guid(a[3])) ? 0 : 1;
+            }
+            if (action == "power_ac" && a.Length == 5)
+            {
+                string key = a[2], oldV = a[3], newV = a[4];
+                if (!AllowedPowerKeys.Contains(key) || !int.TryParse(newV, out int val) || !ValidPowerValue(key, val)) return 2;
+                var active = PowerEngine.GetActiveSchemeGuid();
+                if (active != new Guid(Plan)) return 2;
+                var (sub, set) = PowerEngine.ResolvePowerKey(key);
+                var cur = PowerEngine.ReadAcValue(active, sub, set);
+                if (cur.HasValue && cur.Value.ToString() != oldV && oldV != "-") return 2;
+                return PowerEngine.WriteAcValue(active, sub, set, (uint)val) ? 0 : 1;
+            }
+            if (action == "service_mode" && a.Length == 5)
+            {
+                string svc = a[2], oldM = a[3], newM = a[4];
+                if (!ValidServiceStartMode(svc, newM)) return 2;
+                var info = ServiceManager.InspectByName(svc);
+                if (info.QueryFailed || info.StartTypeCode != oldM) return 2;
+                return ServiceManager.ExecuteElevatedServiceMode(svc, newM) ? 0 : 1;
+            }
+            if (action == "service_start" && a.Length == 3)
+            {
+                return ServiceManager.ExecuteElevatedServiceControl(a[2], true) ? 0 : 1;
+            }
+            if (action == "service_stop" && a.Length == 3)
+            {
+                return ServiceManager.ExecuteElevatedServiceControl(a[2], false) ? 0 : 1;
+            }
+            if (action == "dns_set" && a.Length == 4)
+            {
+                string adapter = a[2], profile = a[3];
+                if (!SafeAdapterName(adapter) || !ValidDnsTarget(profile)) return 2;
+                if (profile == "dhcp")
+                {
+                    Cmd("netsh.exe", $"interface ip set dns name=\"{adapter}\" source=dhcp");
+                    return 0;
+                }
+                string p1 = profile == "cloudflare" ? "1.1.1.1" : profile == "google" ? "8.8.8.8" : "9.9.9.9";
+                string p2 = profile == "cloudflare" ? "1.0.0.1" : profile == "google" ? "8.8.4.4" : "149.112.112.112";
+                Cmd("netsh.exe", $"interface ip set dns name=\"{adapter}\" static {p1} primary");
+                Cmd("netsh.exe", $"interface ip add dns name=\"{adapter}\" {p2} index=2");
+                return 0;
+            }
+            if (action == "edge_uninstall" && a.Length == 2)
+            {
+                return AppUninstaller.ExecuteElevatedEdgeUninstall() ? 0 : 1;
+            }
+            if (action == "edge_block_reinstall" && a.Length == 3 && (a[2] == "0" || a[2] == "1"))
+            {
+                return AppUninstaller.ExecuteElevatedEdgeBlockReinstall(a[2] == "1") ? 0 : 1;
+            }
+        }
+        catch { }
+        return 1;
+    }
+
+    public static StepOutcome Change(string key, string val, string label, string batchId = "", int sequence = 0, string dependsOnOpId = "")
+    {
+        if (Options.ContainsKey(key) && IsManagedByPolicy(key))
+            throw new UnauthorizedAccessException("Preferência gerenciada por política do Windows/organização. Escrita bloqueada.");
+
+        if (key == "start" && val == "1")
+        {
+            // Protect against silently overwriting an unknown IgnitePro Run entry (P1 Startup)
+            using (var k = Registry.CurrentUser.OpenSubKey(RunKey))
+            {
+                var existing = k?.GetValue("IgnitePro", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+                if (!string.IsNullOrEmpty(existing) && !string.Equals(existing, StartCmd, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Existe outra entrada 'IgnitePro' desconhecida na inicialização. Não sobrescrita por segurança.");
+            }
+        }
+
+        string preType = Options.ContainsKey(key) || key == "gamemode_win" ? ReadRegDword(Options.ContainsKey(key) ? TipsKey : GameBarKey, Options.ContainsKey(key) ? key : "AutoGameModeEnabled").valueType : "String";
+        string prev = ReadState(key);
+        if (string.Equals(prev, val, StringComparison.OrdinalIgnoreCase))
+            return new StepOutcome { Status = StepStatus.AlreadySet, Message = "Já estava no estado desejado." };
+
+        if (Services.ContainsKey(key) && !ValidServiceStartMode(key, val))
+            throw new InvalidOperationException("Transição de serviço não autorizada pelo catálogo.");
+
+        string scope = (key == "plan" || AllowedPowerKeys.Contains(key) || Services.ContainsKey(key) || key.StartsWith("dns:")) ? "Machine" : "User";
+        var entry = Journal.RecordIntent(key, "change", label, preType, prev, val, scope, batchId, sequence, false, dependsOnOpId);
+
+        try
+        {
+            WriteTarget(key, prev, val);
+            string observed = ReadState(key);
+            if (!string.Equals(observed, val, StringComparison.OrdinalIgnoreCase) && !key.StartsWith("dns:"))
+            {
+                Journal.Complete(entry, observed, "Aguardando verificação");
+                throw new InvalidOperationException($"Resultado não confirmado após gravação (esperado '{val}', lido '{observed}').");
+            }
+            Journal.Complete(entry, observed, "Aplicado");
+            return new StepOutcome { Status = StepStatus.Applied, Message = "Aplicado e confirmado." };
+        }
+        catch (TimeoutException)
+        {
+            Journal.Complete(entry, "", "Aguardando verificação");
+            throw;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            Journal.Complete(entry, prev, "Recusado");
+            throw;
+        }
+        catch
+        {
+            Journal.Complete(entry, "", "Falhou");
+            throw;
+        }
+    }
+
+    private static void WriteTarget(string key, string oldVal, string newVal)
+    {
+        if (Apps.ContainsKey(key) && newVal == "0")
+        {
+            PS("Get-AppxPackage -Name '" + key + "' | Remove-AppxPackage");
+        }
+        else if (Options.ContainsKey(key))
+        {
+            using (var k = Registry.CurrentUser.CreateSubKey(TipsKey))
+            {
+                if (newVal == "-") k.DeleteValue(key, false);
+                else k.SetValue(key, int.Parse(newVal), RegistryValueKind.DWord);
+            }
+        }
+        else if (key == "gamemode_win")
+        {
+            using (var k = Registry.CurrentUser.CreateSubKey(GameBarKey))
+            {
+                if (newVal == "-") k.DeleteValue("AutoGameModeEnabled", false);
+                else k.SetValue("AutoGameModeEnabled", int.Parse(newVal), RegistryValueKind.DWord);
+            }
+        }
+        else if (key == "start")
+        {
+            using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
+            {
+                if (newVal == "1") k.SetValue("IgnitePro", StartCmd, RegistryValueKind.String);
+                else k.DeleteValue("IgnitePro", false);
+            }
+        }
+        else if (key == "plan")
+        {
+            Elevate("plan", oldVal, newVal);
+        }
+        else if (AllowedPowerKeys.Contains(key))
+        {
+            Elevate("power_ac", key, oldVal, newVal);
+        }
+        else if (Services.ContainsKey(key))
+        {
+            Elevate("service_mode", key, oldVal, newVal);
+        }
+        else if (key == "edge_block_reinstall")
+        {
+            Elevate("edge_block_reinstall", newVal == "1" ? "1" : "0");
+        }
+        else if (key.StartsWith("startup_hkcu:", StringComparison.OrdinalIgnoreCase))
+        {
+            string valName = key.Substring("startup_hkcu:".Length);
+            using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
+            {
+                if (newVal == "-") k.DeleteValue(valName, false);
+                else k.SetValue(valName, newVal, RegistryValueKind.String);
+            }
+        }
+        else if (key.StartsWith("dns:", StringComparison.OrdinalIgnoreCase))
+        {
+            Elevate("dns_set", key.Substring(4), newVal);
+        }
+        else
+        {
+            throw new InvalidOperationException("Ação não suportada.");
+        }
+    }
+
+    // One-Click Gaming Mode Extreme Performance Activation (with full transactional rollback!)
+    public static (bool ok, string summary) ActivateGamerExtremeMode(bool silenceBackground = true)
+    {
+        var snap = PowerEngine.ReadSnapshot();
+        string prevPlan = snap.ActiveScheme.ToString("D");
+        string batchId = "gamer-" + DateTime.UtcNow.ToString("HHmmss");
+
+        // 1. Activate Ignite Maximo + unlock 100% cores + Aggressive Turbo Boost + PROCFREQMAX=0 + PCIe/USB latency off (AC only)
+        if (!snap.IsGamerBoostFullyActive)
+        {
+            var entry = Journal.RecordIntent("plan", "gamer_on", "Modo Gamer: Desempenho Extremo (CPU Deslimitado + Turbo Agressivo)", "Guid", prevPlan, Plan, "Machine", batchId, 1);
+            try
+            {
+                Elevate("gamer_on", prevPlan);
+                string observed = PowerEngine.GetActiveSchemeGuid().ToString("D");
+                if (!string.Equals(observed, Plan, StringComparison.OrdinalIgnoreCase))
+                {
+                    Journal.Complete(entry, observed, "Aguardando verificação");
+                    return (false, "Plano Modo Gamer não confirmado após elevação.");
+                }
+                Journal.Complete(entry, observed, "Aplicado");
+            }
+            catch (Exception ex)
+            {
+                Journal.Complete(entry, prevPlan, ex is UnauthorizedAccessException ? "Recusado" : "Falhou");
+                return (false, ex.Message);
+            }
+        }
+
+        // 2. Ensure Windows Game Mode is enabled for current user (reversible)
+        try { Change("gamemode_win", "1", "Modo de Jogo do Windows (AutoGameModeEnabled)", batchId, 2); } catch { }
+
+        // 3. Optionally silence eligible non-essential background apps with EcoQoS
+        int silenced = 0;
+        if (silenceBackground)
+        {
+            silenced = ProcessManager.SilenceBackgroundAppsForGaming(new HashSet<int> { Process.GetCurrentProcess().Id });
+            SilencedBackgroundCount = silenced;
+        }
+
+        GamerModeActive = true;
+        return (true, $"Modo Gamer Ativo! Plano Ignite Máximo, 100% núcleos desestacionados, Turbo Boost Agressivo (clock liberado acima da base) e {silenced} tarefa(s) em EcoQoS.");
+    }
+
+    public static (bool ok, string summary) DeactivateGamerExtremeMode()
+    {
+        int restoredProcs = ProcessManager.RestoreAllModifiedProcesses();
+        SilencedBackgroundCount = 0;
+
+        // Find most recent un-restored plan change
+        var planEntry = Log.FirstOrDefault(e =>
+            e.TargetId == "plan" &&
+            e.Status != "Restaurado" && e.Status != "Falhou" && e.Status != "Recusado");
+
+        if (planEntry != null && GuidOK(planEntry.PreState) && planEntry.PreState != Plan)
+        {
+            try
+            {
+                string current = PowerEngine.GetActiveSchemeGuid().ToString("D");
+                if (string.Equals(current, Plan, StringComparison.OrdinalIgnoreCase))
+                {
+                    Elevate("gamer_off", current, planEntry.PreState);
+                    string observed = PowerEngine.GetActiveSchemeGuid().ToString("D");
+                    if (string.Equals(observed, planEntry.PreState, StringComparison.OrdinalIgnoreCase))
+                    {
+                        Journal.Complete(planEntry, observed, "Restaurado");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                GamerModeActive = PowerEngine.ReadSnapshot().IsGamerBoostFullyActive;
+                return (false, $"Processos restaurados ({restoredProcs}), mas o plano de energia falhou ao restaurar: {ex.Message}");
+            }
+        }
+
+        GamerModeActive = PowerEngine.ReadSnapshot().IsGamerBoostFullyActive;
+        return (true, $"Modo Gamer desativado. Plano de energia original restaurado e {restoredProcs} processo(s) revertidos.");
+    }
+
+    public static void Undo(JournalEntry e)
+    {
+        string now = ReadState(e.TargetId);
+        string validationErr = Journal.ValidateUndoOrder(e, now);
+        if (validationErr != null)
+            throw new InvalidOperationException(validationErr);
+
+        if (string.Equals(now, e.PreState, StringComparison.OrdinalIgnoreCase))
+        {
+            Journal.Complete(e, now, "Restaurado");
+            return;
+        }
+
+        if (Apps.ContainsKey(e.TargetId))
+        {
+            Process.Start(new ProcessStartInfo("ms-windows-store://search/?query=" + Uri.EscapeDataString(Apps[e.TargetId])) { UseShellExecute = true });
+            throw new InvalidOperationException("Reinstale o aplicativo pela Microsoft Store e clique em 'Conferir'. A disponibilidade e dados locais dependem da Loja.");
+        }
+
+        WriteTarget(e.TargetId, now, e.PreState);
+        string after = ReadState(e.TargetId);
+        if (!string.Equals(after, e.PreState, StringComparison.OrdinalIgnoreCase) && !e.TargetId.StartsWith("dns:"))
+            throw new InvalidOperationException($"Restauração não confirmada (esperado '{e.PreState}', atual '{after}').");
+
+        Journal.Complete(e, after, "Restaurado");
+    }
+
+    public static List<StartupEntryItem> GetStartupEntries()
+    {
+        var items = new List<StartupEntryItem>();
+        foreach (var pair in new[] { (Registry.CurrentUser, "Minha conta (HKCU)", true), (Registry.LocalMachine, "Computador (HKLM)", false) })
+        {
+            try
+            {
+                using (var key = pair.Item1.OpenSubKey(RunKey))
+                {
+                    if (key == null) continue;
+                    foreach (var name in key.GetValueNames())
+                    {
+                        var kind = key.GetValueKind(name);
+                        var raw = Convert.ToString(key.GetValue(name, "", RegistryValueOptions.DoNotExpandEnvironmentNames)) ?? "";
+                        bool isProtected = !pair.Item3 ||
+                            name.IndexOf("Security", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            name.IndexOf("Defender", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            name.IndexOf("Realtek", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            name.IndexOf("Radeon", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            name.IndexOf("Nvidia", StringComparison.OrdinalIgnoreCase) >= 0;
+                        items.Add(new StartupEntryItem
+                        {
+                            Name = name,
+                            Command = raw,
+                            Scope = pair.Item2,
+                            ValueKind = kind,
+                            IsEnabled = true,
+                            IsProtected = isProtected,
+                            CanToggle = pair.Item3 && !isProtected,
+                            ImpactHint = isProtected ? "Proteção/Driver do sistema" : "Início automático"
+                        });
+                    }
+                }
+            }
+            catch { }
+        }
+        return items;
+    }
+
+    public static List<GameProfileItem> LoadGames()
+    {
+        var list = new List<GameProfileItem>();
+        string file = Path.Combine(Root, "games.dat");
+        string legacyFile = Path.Combine(Root, "games");
+        if (File.Exists(file))
+        {
+            foreach (var p in File.ReadAllLines(file).Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if (p.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(p))
+                    list.Add(new GameProfileItem { Name = Path.GetFileNameWithoutExtension(p), ExePath = p, AutoBoost = true });
+            }
+        }
+        else if (File.Exists(legacyFile))
+        {
+            foreach (var p in File.ReadAllLines(legacyFile).Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if (p.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(p))
+                    list.Add(new GameProfileItem { Name = Path.GetFileNameWithoutExtension(p), ExePath = p, AutoBoost = true });
+            }
+        }
+        return list;
+    }
+
+    public static void SaveGames(IEnumerable<GameProfileItem> games)
+    {
+        File.WriteAllLines(Path.Combine(Root, "games.dat"), games.Select(g => g.ExePath).Distinct(StringComparer.OrdinalIgnoreCase));
+    }
+}

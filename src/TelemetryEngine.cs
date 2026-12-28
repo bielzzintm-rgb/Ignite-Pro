@@ -1,0 +1,866 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Management;
+using System.Net.NetworkInformation;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+
+public class CoreMetric
+{
+    public string Name { get; set; }
+    public double LoadPercent { get; set; }
+    public bool? IsParked { get; set; }
+    public double FrequencyMhz { get; set; }
+}
+
+public class DiskCleanupCategory
+{
+    public string Id { get; set; }
+    public string Name { get; set; }
+    public string Description { get; set; }
+    public string RootPath { get; set; }
+    public long BytesEstimate { get; set; }
+    public int FileCount { get; set; }
+    public int SkippedReparseCount { get; set; }
+    public bool SafeDefault { get; set; }
+    public bool Selected { get; set; }
+    public string SizeFormatted => FormatSize(BytesEstimate);
+
+    public static string FormatSize(long bytes)
+    {
+        if (bytes >= 1073741824L) return (bytes / 1073741824.0).ToString("0.0") + " GB";
+        if (bytes >= 1048576L) return (bytes / 1048576.0).ToString("0.0") + " MB";
+        if (bytes >= 1024L) return (bytes / 1024.0).ToString("0") + " KB";
+        return bytes + " B";
+    }
+}
+
+public class DriveSummary
+{
+    public string Name { get; set; }
+    public string Label { get; set; }
+    public string DriveTypeText { get; set; }
+    public string Format { get; set; }
+    public double TotalGb { get; set; }
+    public double FreeGb { get; set; }
+    public double UsedGb => Math.Max(0, TotalGb - FreeGb);
+    public double UsedPercent => TotalGb > 0 ? 100.0 * UsedGb / TotalGb : 0;
+}
+
+public class TelemetrySnapshot
+{
+    public DateTime CapturedAt { get; set; } = DateTime.Now;
+    public string WindowsVersion { get; set; } = "Windows x64";
+    public string CpuName { get; set; } = "Processador";
+    public int PhysicalCores { get; set; }
+    public int LogicalProcessors { get; set; }
+    public bool IsHybridCpu { get; set; }
+    public double CpuBaseClockMhz { get; set; }
+    public double CpuLiveClockMhz { get; set; } = double.NaN;
+    public double CpuUsagePercent { get; set; } = double.NaN;
+    public double CpuTempCelsius { get; set; } = double.NaN; // NaN = unavailable (never fabricated!)
+    public string CpuTempSource { get; set; } = "Sensor indisponível";
+    public int ParkedCoreCount { get; set; }
+    public int UnparkedCoreCount { get; set; }
+    public List<CoreMetric> Cores { get; set; } = new List<CoreMetric>();
+
+    public double RamUsagePercent { get; set; } = double.NaN;
+    public double RamUsedGb { get; set; } = double.NaN;
+    public double RamTotalGb { get; set; } = double.NaN;
+    public double RamAvailableGb { get; set; } = double.NaN;
+    public double RamStandbyGb { get; set; } = double.NaN;
+    public double MemoryPagesPerSec { get; set; } = double.NaN;
+
+    public string GpuName { get; set; } = "Vídeo";
+    public string GpuDriverVersion { get; set; } = "";
+    public double GpuUsagePercent { get; set; } = double.NaN;
+    public double GpuVramUsedGb { get; set; } = double.NaN;
+    public double GpuVramTotalGb { get; set; } = double.NaN;
+    public double GpuTempCelsius { get; set; } = double.NaN; // Native WDDM D3DKMTQueryAdapterInfo (zero kernel driver!)
+    public int GpuFanRpm { get; set; } = -1;
+    public double GpuPowerWatts { get; set; } = double.NaN;
+    public List<DriveSummary> Drives { get; set; } = new List<DriveSummary>();
+
+    public double NetDownloadMbps { get; set; } = double.NaN;
+    public double NetUploadMbps { get; set; } = double.NaN;
+    public string ActiveAdapterName { get; set; } = "";
+    public string ActiveDnsServers { get; set; } = "";
+    public double PingMs { get; set; } = double.NaN;
+    public double JitterMs { get; set; } = double.NaN;
+    public double PacketLossPercent { get; set; } = double.NaN;
+    public string PingTarget { get; set; } = "1.1.1.1";
+
+    public double DiskActivityPercent { get; set; } = double.NaN;
+    public double DiskReadMBs { get; set; } = double.NaN;
+    public double DiskWriteMBs { get; set; } = double.NaN;
+    public string SystemDriveSummary { get; set; } = "SSD (C:)";
+    public double SystemDriveUsedGb { get; set; }
+    public double SystemDriveTotalGb { get; set; }
+    public double SystemDriveFreeGb { get; set; }
+    public string DiskHealthStatus { get; set; } = "Saudável";
+    public double DiskTempCelsius { get; set; } = double.NaN;
+
+    public PowerSnapshot Power { get; set; } = new PowerSnapshot();
+    public int TotalProcessCount { get; set; }
+    public double SelfPrivateMemoryMB { get; set; }
+    public bool IsBoostActive => !double.IsNaN(CpuLiveClockMhz) && CpuBaseClockMhz > 0 && CpuLiveClockMhz > CpuBaseClockMhz * 1.015;
+}
+
+public static class TelemetryEngine
+{
+    private static bool _staticInitDone;
+    private static string _winCaption = "Windows 10/11 x64";
+    private static string _cpuName = "Processador";
+    private static int _physCores = Environment.ProcessorCount;
+    private static int _logProcs = Environment.ProcessorCount;
+    private static double _baseClockMhz = 0;
+    private static bool _isHybrid = false;
+    private static string _gpuName = "GPU";
+    private static string _gpuDriver = "";
+    private static double _dxgiVramTotalGb = double.NaN;
+    private static long _gpuAdapterLuid = 0;
+
+    // Native WDDM 2.4+ D3DKMT API (gdi32.dll — zero kernel driver, zero admin! Exact source Windows Task Manager uses for GPU Temp!)
+    private const uint KMTQAITYPE_ADAPTERPERFDATA = 62;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LUID { public uint LowPart; public int HighPart; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct D3DKMT_OPENADAPTERFROMLUID { public LUID AdapterLuid; public uint hAdapter; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct D3DKMT_CLOSEADAPTER { public uint hAdapter; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct D3DKMT_QUERYADAPTERINFO
+    {
+        public uint hAdapter;
+        public uint Type;
+        public IntPtr pPrivateDriverData;
+        public uint PrivateDriverDataSize;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct D3DKMT_ADAPTER_PERFDATA
+    {
+        public uint PhysicalAdapterIndex;
+        public ulong MemoryFrequency;
+        public ulong MaxMemoryFrequency;
+        public ulong MaxMemoryFrequencyOC;
+        public ulong MemoryBandwidth;
+        public ulong PCIEBandwidth;
+        public uint FanRPM;
+        public uint Power;       // tenths of a Watt
+        public uint Temperature; // deci-Celsius (e.g., 600 = 60.0 °C)
+        public byte PowerStateOverride;
+    }
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern int D3DKMTOpenAdapterFromLuid(ref D3DKMT_OPENADAPTERFROMLUID pData);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern int D3DKMTCloseAdapter(ref D3DKMT_CLOSEADAPTER pData);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern int D3DKMTQueryAdapterInfo(ref D3DKMT_QUERYADAPTERINFO pData);
+
+    private static void ReadWddmGpuSensors(long adapterLuid, out double tempC, out int fanRpm, out double powerW)
+    {
+        tempC = double.NaN;
+        fanRpm = -1;
+        powerW = double.NaN;
+        if (adapterLuid == 0) return;
+
+        var open = new D3DKMT_OPENADAPTERFROMLUID
+        {
+            AdapterLuid = new LUID
+            {
+                LowPart = (uint)(adapterLuid & 0xFFFFFFFFL),
+                HighPart = (int)(adapterLuid >> 32)
+            }
+        };
+        if (D3DKMTOpenAdapterFromLuid(ref open) != 0 || open.hAdapter == 0) return;
+        try
+        {
+            int sz = Marshal.SizeOf(typeof(D3DKMT_ADAPTER_PERFDATA));
+            IntPtr buf = Marshal.AllocHGlobal(sz);
+            try
+            {
+                for (int i = 0; i < sz; i++) Marshal.WriteByte(buf, i, 0);
+                var q = new D3DKMT_QUERYADAPTERINFO
+                {
+                    hAdapter = open.hAdapter,
+                    Type = KMTQAITYPE_ADAPTERPERFDATA,
+                    pPrivateDriverData = buf,
+                    PrivateDriverDataSize = (uint)sz
+                };
+                if (D3DKMTQueryAdapterInfo(ref q) == 0)
+                {
+                    var perf = Marshal.PtrToStructure<D3DKMT_ADAPTER_PERFDATA>(buf);
+                    if (perf.Temperature >= 100 && perf.Temperature <= 1250)
+                        tempC = perf.Temperature / 10.0;
+                    if (perf.FanRPM > 0 && perf.FanRPM < 15000)
+                        fanRpm = (int)perf.FanRPM;
+                    if (perf.Power > 0 && perf.Power < 10000)
+                        powerW = perf.Power / 10.0;
+                }
+            }
+            finally { Marshal.FreeHGlobal(buf); }
+        }
+        finally
+        {
+            var close = new D3DKMT_CLOSEADAPTER { hAdapter = open.hAdapter };
+            D3DKMTCloseAdapter(ref close);
+        }
+    }
+
+    private static double ReadSystemWideGpuDedicatedVramGb()
+    {
+        try
+        {
+            var cat = new PerformanceCounterCategory("GPU Adapter Memory");
+            double maxGb = double.NaN;
+            foreach (var inst in cat.GetInstanceNames())
+            {
+                using (var c = new PerformanceCounter("GPU Adapter Memory", "Dedicated Usage", inst, true))
+                {
+                    double gb = c.NextValue() / 1073741824.0;
+                    if (double.IsNaN(maxGb) || gb > maxGb) maxGb = gb;
+                }
+            }
+            return maxGb;
+        }
+        catch { return double.NaN; }
+    }
+
+    private static PerformanceCounter _cpuTotalCounter;
+    private static PerformanceCounter _cpuPerfCounter;
+    private static PerformanceCounter _standbyNormalCounter;
+    private static PerformanceCounter _standbyCoreCounter;
+    private static PerformanceCounter _pagesPerSecCounter;
+    private static PerformanceCounter _diskTimeCounter;
+    private static PerformanceCounter _diskReadCounter;
+    private static PerformanceCounter _diskWriteCounter;
+    private static bool _countersInit;
+
+    private static long _prevNetRecv, _prevNetSent;
+    private static DateTime _prevNetTime = DateTime.MinValue;
+    private static readonly Queue<double> _pingHistory = new Queue<double>();
+    private static int _pingTotalSent, _pingLost;
+    public static string PingTargetHost { get; set; } = "1.1.1.1";
+    private static DateTime _lastPingUtc = DateTime.MinValue;
+    private static double _lastPingMs = double.NaN, _lastJitterMs = double.NaN;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MEMORYSTATUSEX
+    {
+        public uint dwLength;
+        public uint dwMemoryLoad;
+        public ulong ullTotalPhys;
+        public ulong ullAvailPhys;
+        public ulong ullTotalPageFile;
+        public ulong ullAvailPageFile;
+        public ulong ullTotalVirtual;
+        public ulong ullAvailVirtual;
+        public ulong ullAvailExtendedVirtual;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
+
+    // Driver-free DXGI COM Interop for true >4GB VRAM total & live VRAM usage!
+    [DllImport("dxgi.dll", PreserveSig = true)]
+    private static extern int CreateDXGIFactory1(ref Guid riid, out IntPtr ppFactory);
+
+    [ComImport, Guid("770aae78-f26f-4dba-a829-253c83d1b387"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IDXGIFactory1
+    {
+        int SetPrivateData(); int SetPrivateDataInterface(); int GetPrivateData(); int GetParent();
+        int EnumAdapters(); int MakeWindowAssociation(); int GetWindowAssociation(); int CreateSwapChain(); int CreateSoftwareAdapter();
+        [PreserveSig] int EnumAdapters1(uint adapter, out IntPtr ppAdapter);
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DXGI_ADAPTER_DESC1
+    {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string Description;
+        public uint VendorId;
+        public uint DeviceId;
+        public uint SubSysId;
+        public uint Revision;
+        public UIntPtr DedicatedVideoMemory;
+        public UIntPtr DedicatedSystemMemory;
+        public UIntPtr SharedSystemMemory;
+        public long AdapterLuid;
+        public uint Flags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DXGI_QUERY_VIDEO_MEMORY_INFO
+    {
+        public ulong Budget;
+        public ulong CurrentUsage;
+        public ulong AvailableForReservation;
+        public ulong CurrentReservation;
+    }
+
+    [ComImport, Guid("29038f61-3839-4626-91fd-086879011a05"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IDXGIAdapter1
+    {
+        int SetPrivateData(); int SetPrivateDataInterface(); int GetPrivateData(); int GetParent();
+        int EnumOutputs(); int GetDesc(); int CheckInterfaceSupport();
+        [PreserveSig] int GetDesc1(out DXGI_ADAPTER_DESC1 pDesc);
+    }
+
+    [ComImport, Guid("645967A4-1392-4310-A798-8053CE3E93FD"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IDXGIAdapter3
+    {
+        int SetPrivateData(); int SetPrivateDataInterface(); int GetPrivateData(); int GetParent();
+        int EnumOutputs(); int GetDesc(); int CheckInterfaceSupport();
+        int GetDesc1(); int GetDesc2(); int RegisterHardwareContentProtectionTeardownStatusEvent();
+        int UnregisterHardwareContentProtectionTeardownStatus();
+        [PreserveSig] int QueryVideoMemoryInfo(uint nodeIndex, uint memorySegmentGroup, out DXGI_QUERY_VIDEO_MEMORY_INFO pVideoMemoryInfo);
+    }
+
+    private static void EnsureStaticHardwareInfo()
+    {
+        if (_staticInitDone) return;
+        _staticInitDone = true;
+
+        try
+        {
+            using (var s = new ManagementObjectSearcher("SELECT Caption, BuildNumber FROM Win32_OperatingSystem"))
+            foreach (ManagementObject o in s.Get())
+            {
+                _winCaption = $"{o["Caption"]} (Build {o["BuildNumber"]})".Trim();
+                break;
+            }
+        }
+        catch { }
+
+        try
+        {
+            using (var s = new ManagementObjectSearcher("SELECT Name, NumberOfCores, NumberOfLogicalProcessors, MaxClockSpeed FROM Win32_Processor"))
+            foreach (ManagementObject o in s.Get())
+            {
+                _cpuName = (o["Name"]?.ToString() ?? "Processador").Trim();
+                _physCores = Convert.ToInt32(o["NumberOfCores"]);
+                _logProcs = Convert.ToInt32(o["NumberOfLogicalProcessors"]);
+                _baseClockMhz = Convert.ToDouble(o["MaxClockSpeed"]);
+                break;
+            }
+        }
+        catch { }
+
+        // Detect Intel/ARM hybrid efficiency classes safely via registry/CPU model heuristic fallback
+        try
+        {
+            if (_logProcs > _physCores && _logProcs != _physCores * 2) _isHybrid = true;
+        }
+        catch { }
+
+        try
+        {
+            using (var s = new ManagementObjectSearcher("SELECT Name, DriverVersion FROM Win32_VideoController"))
+            foreach (ManagementObject o in s.Get())
+            {
+                string n = o["Name"]?.ToString() ?? "";
+                if (!n.Contains("Basic Display") && !string.IsNullOrEmpty(n))
+                {
+                    _gpuName = n.Trim();
+                    _gpuDriver = o["DriverVersion"]?.ToString() ?? "";
+                    break;
+                }
+            }
+        }
+        catch { }
+
+        ReadDxgiVram(out _dxgiVramTotalGb, out _);
+    }
+
+    private static void EnsureCounters()
+    {
+        if (_countersInit) return;
+        _countersInit = true;
+        try { _cpuTotalCounter = new PerformanceCounter("Processor Information", "% Processor Utility", "_Total"); _cpuTotalCounter.NextValue(); }
+        catch
+        {
+            try { _cpuTotalCounter = new PerformanceCounter("Processor", "% Processor Time", "_Total"); _cpuTotalCounter.NextValue(); } catch { }
+        }
+        try { _cpuPerfCounter = new PerformanceCounter("Processor Information", "% Processor Performance", "_Total"); _cpuPerfCounter.NextValue(); } catch { }
+        try { _standbyNormalCounter = new PerformanceCounter("Memory", "Standby Cache Normal Priority Bytes"); _standbyNormalCounter.NextValue(); } catch { }
+        try { _standbyCoreCounter = new PerformanceCounter("Memory", "Standby Cache Core Bytes"); _standbyCoreCounter.NextValue(); } catch { }
+        try { _pagesPerSecCounter = new PerformanceCounter("Memory", "Pages/sec"); _pagesPerSecCounter.NextValue(); } catch { }
+        try { _diskTimeCounter = new PerformanceCounter("PhysicalDisk", "% Disk Time", "_Total"); _diskTimeCounter.NextValue(); } catch { }
+        try { _diskReadCounter = new PerformanceCounter("PhysicalDisk", "Disk Read Bytes/sec", "_Total"); _diskReadCounter.NextValue(); } catch { }
+        try { _diskWriteCounter = new PerformanceCounter("PhysicalDisk", "Disk Write Bytes/sec", "_Total"); _diskWriteCounter.NextValue(); } catch { }
+    }
+
+    private static void ReadDxgiVram(out double totalGb, out double usedGb)
+    {
+        totalGb = _dxgiVramTotalGb;
+        usedGb = double.NaN;
+        IntPtr factoryPtr = IntPtr.Zero;
+        try
+        {
+            Guid iid = new Guid("770aae78-f26f-4dba-a829-253c83d1b387");
+            if (CreateDXGIFactory1(ref iid, out factoryPtr) != 0 || factoryPtr == IntPtr.Zero) return;
+            var factory = (IDXGIFactory1)Marshal.GetObjectForIUnknown(factoryPtr);
+            uint idx = 0;
+            ulong bestMem = 0;
+            while (factory.EnumAdapters1(idx, out IntPtr adapterPtr) == 0 && adapterPtr != IntPtr.Zero)
+            {
+                try
+                {
+                    var a1 = (IDXGIAdapter1)Marshal.GetObjectForIUnknown(adapterPtr);
+                    if (a1.GetDesc1(out var desc) == 0 && (desc.Flags & 2) == 0) // skip software adapter
+                    {
+                        ulong mem = desc.DedicatedVideoMemory.ToUInt64();
+                        if (mem > bestMem)
+                        {
+                            bestMem = mem;
+                            totalGb = mem / 1073741824.0;
+                            _gpuAdapterLuid = desc.AdapterLuid;
+                            if (!string.IsNullOrWhiteSpace(desc.Description)) _gpuName = desc.Description.Trim();
+                            try
+                            {
+                                var a3 = Marshal.GetObjectForIUnknown(adapterPtr) as IDXGIAdapter3;
+                                if (a3 != null && a3.QueryVideoMemoryInfo(0, 0, out var vmi) == 0)
+                                    usedGb = vmi.CurrentUsage / 1073741824.0;
+                            }
+                            catch { }
+                        }
+                    }
+                }
+                finally { Marshal.Release(adapterPtr); }
+                idx++;
+            }
+        }
+        catch { }
+        finally { if (factoryPtr != IntPtr.Zero) Marshal.Release(factoryPtr); }
+    }
+
+    public static TelemetrySnapshot Read(bool includePerCore = false, bool includePing = true)
+    {
+        EnsureStaticHardwareInfo();
+        EnsureCounters();
+
+        var snap = new TelemetrySnapshot
+        {
+            CapturedAt = DateTime.Now,
+            WindowsVersion = _winCaption,
+            CpuName = _cpuName,
+            PhysicalCores = _physCores,
+            LogicalProcessors = _logProcs,
+            IsHybridCpu = _isHybrid,
+            CpuBaseClockMhz = _baseClockMhz,
+            GpuName = _gpuName,
+            GpuDriverVersion = _gpuDriver,
+            GpuVramTotalGb = _dxgiVramTotalGb,
+            PingTarget = PingTargetHost,
+            Power = PowerEngine.ReadSnapshot(),
+            TotalProcessCount = Process.GetProcesses().Length
+        };
+
+        try
+        {
+            using (var self = Process.GetCurrentProcess())
+                snap.SelfPrivateMemoryMB = self.PrivateMemorySize64 / 1048576.0;
+        }
+        catch { }
+
+        // 1. CPU Usage & Real Dynamic Boost Clock (PDH % Processor Performance * BaseClock)
+        try
+        {
+            if (_cpuTotalCounter != null)
+                snap.CpuUsagePercent = Math.Max(0, Math.Min(100, _cpuTotalCounter.NextValue()));
+            if (_cpuPerfCounter != null && _baseClockMhz > 0)
+            {
+                float perfPct = _cpuPerfCounter.NextValue();
+                if (perfPct > 5) snap.CpuLiveClockMhz = _baseClockMhz * (perfPct / 100.0);
+            }
+        }
+        catch { }
+
+        // Per-core load & parking status via WMI ProcessorInformation when needed
+        if (includePerCore)
+        {
+            try
+            {
+                int parked = 0, unparked = 0;
+                using (var s = new ManagementObjectSearcher("SELECT Name, PercentProcessorTime, ParkingStatus, ProcessorFrequency, PercentProcessorPerformance FROM Win32_PerfFormattedData_Counters_ProcessorInformation"))
+                foreach (ManagementObject o in s.Get())
+                {
+                    string name = o["Name"]?.ToString() ?? "";
+                    if (name == "_Total")
+                    {
+                        if (double.IsNaN(snap.CpuUsagePercent)) snap.CpuUsagePercent = Convert.ToDouble(o["PercentProcessorTime"]);
+                        continue;
+                    }
+                    if (name.Contains("_")) continue;
+                    double load = Convert.ToDouble(o["PercentProcessorTime"]);
+                    double pVal = o["ParkingStatus"] != null ? Convert.ToDouble(o["ParkingStatus"]) : double.NaN;
+                    double pPerf = o["PercentProcessorPerformance"] != null ? Convert.ToDouble(o["PercentProcessorPerformance"]) : 0;
+                    double freq = pPerf > 0 && _baseClockMhz > 0 ? _baseClockMhz * (pPerf / 100.0) : Convert.ToDouble(o["ProcessorFrequency"]);
+
+                    bool? isParked = double.IsNaN(pVal) ? (bool?)null : (pVal >= 1.0);
+                    if (isParked == true) parked++;
+                    else if (isParked == false) unparked++;
+
+                    snap.Cores.Add(new CoreMetric { Name = name, LoadPercent = Math.Min(100, load), IsParked = isParked, FrequencyMhz = freq });
+                }
+                snap.ParkedCoreCount = parked;
+                snap.UnparkedCoreCount = unparked;
+            }
+            catch { }
+        }
+        else
+        {
+            snap.UnparkedCoreCount = _logProcs;
+        }
+
+        // Honest thermal sensor check (ACPI thermal zone — only reported if valid 15..115°C, never fabricated!)
+        try
+        {
+            using (var s = new ManagementObjectSearcher(@"root\WMI", "SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature"))
+            foreach (ManagementObject o in s.Get())
+            {
+                double c = (Convert.ToDouble(o["CurrentTemperature"]) / 10.0) - 273.15;
+                if (c >= 15 && c <= 115)
+                {
+                    snap.CpuTempCelsius = c;
+                    snap.CpuTempSource = "ACPI ThermalZone";
+                    break;
+                }
+            }
+        }
+        catch { }
+
+        // 2. RAM + Standby Cache + Memory Pressure
+        try
+        {
+            var ms = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf(typeof(MEMORYSTATUSEX)) };
+            if (GlobalMemoryStatusEx(ref ms))
+            {
+                snap.RamTotalGb = ms.ullTotalPhys / 1073741824.0;
+                snap.RamAvailableGb = ms.ullAvailPhys / 1073741824.0;
+                snap.RamUsedGb = snap.RamTotalGb - snap.RamAvailableGb;
+                snap.RamUsagePercent = 100.0 * snap.RamUsedGb / Math.Max(0.1, snap.RamTotalGb);
+            }
+            double sbBytes = 0;
+            if (_standbyNormalCounter != null) sbBytes += _standbyNormalCounter.NextValue();
+            if (_standbyCoreCounter != null) sbBytes += _standbyCoreCounter.NextValue();
+            if (sbBytes > 0) snap.RamStandbyGb = sbBytes / 1073741824.0;
+            if (_pagesPerSecCounter != null) snap.MemoryPagesPerSec = _pagesPerSecCounter.NextValue();
+        }
+        catch { }
+
+        // 3. GPU Utilization, System-Wide Dedicated VRAM (PDH + DXGI), and Native WDDM GPU Temp/Fan/Power!
+        try
+        {
+            ReadDxgiVram(out double vTotal, out double vUsedProcess);
+            if (!double.IsNaN(vTotal)) snap.GpuVramTotalGb = vTotal;
+            double sysVram = ReadSystemWideGpuDedicatedVramGb();
+            snap.GpuVramUsedGb = !double.IsNaN(sysVram) ? sysVram : vUsedProcess;
+
+            ReadWddmGpuSensors(_gpuAdapterLuid, out double gTemp, out int gFan, out double gPower);
+            snap.GpuTempCelsius = gTemp;
+            snap.GpuFanRpm = gFan;
+            snap.GpuPowerWatts = gPower;
+
+            using (var s = new ManagementObjectSearcher("SELECT Name, UtilizationPercentage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine"))
+            {
+                var groups = new Dictionary<string, double>();
+                foreach (ManagementObject o in s.Get())
+                {
+                    string n = o["Name"]?.ToString() ?? "";
+                    int engIdx = n.IndexOf("engtype_", StringComparison.OrdinalIgnoreCase);
+                    string key = engIdx >= 0 ? n.Substring(engIdx) : "3D";
+                    double val = Convert.ToDouble(o["UtilizationPercentage"]);
+                    if (!groups.ContainsKey(key)) groups[key] = 0;
+                    groups[key] += val;
+                }
+                if (groups.Count > 0) snap.GpuUsagePercent = Math.Min(100.0, groups.Values.Max());
+            }
+        }
+        catch { }
+
+        // 4. Network Throughput + Active Adapter + Real Ping/Jitter
+        try
+        {
+            long totalRecv = 0, totalSent = 0;
+            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (ni.OperationalStatus != OperationalStatus.Up) continue;
+                if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback || ni.NetworkInterfaceType == NetworkInterfaceType.Tunnel) continue;
+                var stats = ni.GetIPv4Statistics();
+                totalRecv += stats.BytesReceived;
+                totalSent += stats.BytesSent;
+                if (string.IsNullOrEmpty(snap.ActiveAdapterName))
+                {
+                    snap.ActiveAdapterName = ni.Name;
+                    var dns = ni.GetIPProperties().DnsAddresses.Select(ip => ip.ToString()).Take(2).ToArray();
+                    snap.ActiveDnsServers = dns.Length > 0 ? string.Join(", ", dns) : "DHCP";
+                }
+            }
+            var now = DateTime.UtcNow;
+            if (_prevNetTime != DateTime.MinValue)
+            {
+                double dt = (now - _prevNetTime).TotalSeconds;
+                if (dt > 0.2 && totalRecv >= _prevNetRecv && totalSent >= _prevNetSent)
+                {
+                    snap.NetDownloadMbps = ((totalRecv - _prevNetRecv) * 8.0 / 1e6) / dt;
+                    snap.NetUploadMbps = ((totalSent - _prevNetSent) * 8.0 / 1e6) / dt;
+                }
+            }
+            _prevNetRecv = totalRecv;
+            _prevNetSent = totalSent;
+            _prevNetTime = now;
+        }
+        catch { }
+
+        if (includePing && (DateTime.UtcNow - _lastPingUtc).TotalSeconds >= 2.5)
+        {
+            _lastPingUtc = DateTime.UtcNow;
+            try
+            {
+                using (var ping = new Ping())
+                {
+                    var reply = ping.Send(PingTargetHost, 1200);
+                    _pingTotalSent++;
+                    if (reply != null && reply.Status == IPStatus.Success)
+                    {
+                        _lastPingMs = reply.RoundtripTime;
+                        _pingHistory.Enqueue(_lastPingMs);
+                        if (_pingHistory.Count > 12) _pingHistory.Dequeue();
+                        if (_pingHistory.Count >= 2)
+                        {
+                            var arr = _pingHistory.ToArray();
+                            double sumDiff = 0;
+                            for (int i = 1; i < arr.Length; i++) sumDiff += Math.Abs(arr[i] - arr[i - 1]);
+                            _lastJitterMs = sumDiff / (arr.Length - 1);
+                        }
+                        else _lastJitterMs = 0;
+                    }
+                    else
+                    {
+                        _pingLost++;
+                    }
+                }
+            }
+            catch { _pingTotalSent++; _pingLost++; }
+        }
+        snap.PingMs = _lastPingMs;
+        snap.JitterMs = _lastJitterMs;
+        if (_pingTotalSent > 0) snap.PacketLossPercent = 100.0 * _pingLost / _pingTotalSent;
+
+        // 5. Storage Activity + System Drive
+        try
+        {
+            if (_diskTimeCounter != null) snap.DiskActivityPercent = Math.Min(100, _diskTimeCounter.NextValue());
+            if (_diskReadCounter != null) snap.DiskReadMBs = _diskReadCounter.NextValue() / 1e6;
+            if (_diskWriteCounter != null) snap.DiskWriteMBs = _diskWriteCounter.NextValue() / 1e6;
+
+            foreach (var drv in DriveInfo.GetDrives().Where(d => d.IsReady && (d.DriveType == DriveType.Fixed || d.DriveType == DriveType.Removable)))
+            {
+                snap.Drives.Add(new DriveSummary
+                {
+                    Name = drv.Name.TrimEnd('\\'),
+                    Label = string.IsNullOrWhiteSpace(drv.VolumeLabel) ? (drv.DriveType == DriveType.Removable ? "Removível" : "Disco Local") : drv.VolumeLabel,
+                    DriveTypeText = drv.DriveType == DriveType.Removable ? "USB / Removível" : "Disco Fixo",
+                    Format = drv.DriveFormat,
+                    TotalGb = drv.TotalSize / 1073741824.0,
+                    FreeGb = drv.AvailableFreeSpace / 1073741824.0
+                });
+            }
+
+            var sysDrive = DriveInfo.GetDrives().FirstOrDefault(d => d.DriveType == DriveType.Fixed && d.IsReady && d.Name.StartsWith("C", StringComparison.OrdinalIgnoreCase))
+                        ?? DriveInfo.GetDrives().FirstOrDefault(d => d.DriveType == DriveType.Fixed && d.IsReady);
+            if (sysDrive != null)
+            {
+                snap.SystemDriveTotalGb = sysDrive.TotalSize / 1073741824.0;
+                snap.SystemDriveFreeGb = sysDrive.AvailableFreeSpace / 1073741824.0;
+                snap.SystemDriveUsedGb = snap.SystemDriveTotalGb - snap.SystemDriveFreeGb;
+                snap.SystemDriveSummary = $"Disco ({sysDrive.Name.TrimEnd('\\')}) • {snap.SystemDriveFreeGb:0} GB livres";
+            }
+        }
+        catch { }
+
+        return snap;
+    }
+
+    // Safe Disk Cleanup Scanner (D33: strictly rejects junctions, symlinks, reparse points, and personal user folders!)
+    public static List<DiskCleanupCategory> ScanCleanupCategories()
+    {
+        var cats = new List<DiskCleanupCategory>
+        {
+            new DiskCleanupCategory
+            {
+                Id = "user_temp",
+                Name = "Arquivos Temporários do Usuário",
+                Description = "Cache temporário em %TEMP% (links simbólicos ignorados)",
+                RootPath = Path.GetTempPath(),
+                SafeDefault = true,
+                Selected = true
+            },
+            new DiskCleanupCategory
+            {
+                Id = "win_temp",
+                Name = "Temporários do Windows",
+                Description = @"C:\Windows\Temp (itens em uso são preservados)",
+                RootPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp"),
+                SafeDefault = true,
+                Selected = false
+            },
+            new DiskCleanupCategory
+            {
+                Id = "thumbnails",
+                Name = "Cache de Miniaturas",
+                Description = "Miniaturas do Explorador (recriadas automaticamente)",
+                RootPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Microsoft\Windows\Explorer"),
+                SafeDefault = true,
+                Selected = false
+            },
+            new DiskCleanupCategory
+            {
+                Id = "shader_cache",
+                Name = "Cache de Shaders DirectX",
+                Description = "Cache compilado de shaders D3D (pode recriar ao abrir jogos)",
+                RootPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "D3DSCache"),
+                SafeDefault = false,
+                Selected = false
+            }
+        };
+
+        foreach (var cat in cats)
+        {
+            ScanDirectorySafe(cat.RootPath, cat);
+        }
+        return cats;
+    }
+
+    public static bool IsSafeCleanupTarget(string rootPath, string candidatePath)
+    {
+        try
+        {
+            string fullRoot = Path.GetFullPath(rootPath).TrimEnd('\\') + "\\";
+            string fullCand = Path.GetFullPath(candidatePath);
+            if (!fullCand.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase)) return false;
+
+            // Block personal user directories even if somehow reached
+            string[] forbidden = {
+                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
+                Environment.GetFolderPath(Environment.SpecialFolder.MyVideos)
+            };
+            foreach (var f in forbidden)
+            {
+                if (!string.IsNullOrEmpty(f) && fullCand.StartsWith(Path.GetFullPath(f), StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+
+            // Reject symlinks / junctions / mount points
+            var attr = File.GetAttributes(fullCand);
+            if ((attr & FileAttributes.ReparsePoint) != 0) return false;
+            return true;
+        }
+        catch { return false; }
+    }
+
+    private static void ScanDirectorySafe(string root, DiskCleanupCategory cat)
+    {
+        if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) return;
+        try
+        {
+            if ((File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0)
+            {
+                cat.SkippedReparseCount++;
+                return;
+            }
+            var stack = new Stack<string>();
+            stack.Push(root);
+            while (stack.Count > 0)
+            {
+                string dir = stack.Pop();
+                try
+                {
+                    foreach (var sub in Directory.GetDirectories(dir))
+                    {
+                        if ((File.GetAttributes(sub) & FileAttributes.ReparsePoint) != 0)
+                        {
+                            cat.SkippedReparseCount++;
+                            continue;
+                        }
+                        stack.Push(sub);
+                    }
+                    foreach (var file in Directory.GetFiles(dir))
+                    {
+                        if (cat.Id == "thumbnails" && !Path.GetFileName(file).StartsWith("thumbcache_", StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        if (!IsSafeCleanupTarget(root, file))
+                        {
+                            cat.SkippedReparseCount++;
+                            continue;
+                        }
+                        try
+                        {
+                            var fi = new FileInfo(file);
+                            cat.BytesEstimate += fi.Length;
+                            cat.FileCount++;
+                        }
+                        catch { }
+                    }
+                }
+                catch { }
+            }
+        }
+        catch { }
+    }
+
+    public static (int deletedFiles, long freedBytes, int skippedFiles) CleanCategorySafe(DiskCleanupCategory cat)
+    {
+        int deleted = 0, skipped = 0;
+        long freed = 0;
+        if (string.IsNullOrEmpty(cat.RootPath) || !Directory.Exists(cat.RootPath)) return (0, 0, 0);
+        if ((File.GetAttributes(cat.RootPath) & FileAttributes.ReparsePoint) != 0) return (0, 0, 1);
+
+        var stack = new Stack<string>();
+        stack.Push(cat.RootPath);
+        while (stack.Count > 0)
+        {
+            string dir = stack.Pop();
+            try
+            {
+                foreach (var sub in Directory.GetDirectories(dir))
+                {
+                    if ((File.GetAttributes(sub) & FileAttributes.ReparsePoint) != 0) { skipped++; continue; }
+                    stack.Push(sub);
+                }
+                foreach (var file in Directory.GetFiles(dir))
+                {
+                    if (cat.Id == "thumbnails" && !Path.GetFileName(file).StartsWith("thumbcache_", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (!IsSafeCleanupTarget(cat.RootPath, file)) { skipped++; continue; }
+                    try
+                    {
+                        var fi = new FileInfo(file);
+                        long sz = fi.Length;
+                        File.Delete(file);
+                        deleted++;
+                        freed += sz;
+                    }
+                    catch { skipped++; }
+                }
+            }
+            catch { skipped++; }
+        }
+        return (deleted, freed, skipped);
+    }
+}

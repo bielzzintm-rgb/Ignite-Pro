@@ -1,0 +1,943 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using static Engine;
+using static Rules;
+
+public partial class MainWindow
+{
+    // =========================================================================
+    // 7. PROCESSOS — LAYOUT: FLUENT 2 MASTER-DETAIL SPLIT (TABLE + LIVE INSPECTOR)
+    // =========================================================================
+    private string _procSearch = "";
+    private bool _procSortCpu = true;
+    private bool _procOnlyUser = true;
+    private ListView _procListView;
+    private List<ProcessItem> _cachedProcs = new List<ProcessItem>();
+    private ProcessIdentity? _selectedProcId;
+    private StackPanel _procInspectorHost;
+
+    private async void BuildProcessesPage()
+    {
+        _body.Children.Add(MakePageHeader(
+            "Ignite Pro / Sistema & Apps / Processos",
+            "Gerenciador de Processos",
+            "Identidade composta (PID + criação + sessão), controle EcoQoS reversível e fechamento gracioso sem encerramento forçado.",
+            MakePrimaryButton("processes", "Atualizar Leitura", () => _ = RefreshProcessListAsync(), capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13)));
+
+        // Toolbar
+        var bar = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(240) });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        bar.Children.Add(MakeSearchBoxWithPlaceholder(_procSearch, "Pesquisar processo ou PID…", out var searchBox));
+
+        var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        btns.Children.Add(MakeSecondaryButton(_procSortCpu ? "● CPU" : "CPU", () => { _procSortCpu = true; RenderProcessTable(); }, 28, 11));
+        var mb = MakeSecondaryButton(!_procSortCpu ? "● Memória" : "Memória", () => { _procSortCpu = false; RenderProcessTable(); }, 28, 11);
+        mb.Margin = new Thickness(5, 0, 0, 0); btns.Children.Add(mb);
+        var uf = MakeSecondaryButton(_procOnlyUser ? "Minha Sessão" : "Todas Sessões", () => { _procOnlyUser = !_procOnlyUser; RenderProcessTable(); }, 28, 11);
+        uf.Margin = new Thickness(5, 0, 0, 0); btns.Children.Add(uf);
+        var tm = MakeSecondaryButton("Gerenciador do Windows", () => LaunchExternal("taskmgr.exe"), 28, 11);
+        tm.Margin = new Thickness(5, 0, 0, 0); btns.Children.Add(tm);
+        Grid.SetColumn(btns, 1);
+        bar.Children.Add(btns);
+        _body.Children.Add(bar);
+
+        // Master-Detail 2-Column Split (Left 63% Virtualized Table | Right 37% Live Inspector!)
+        var split = new Grid();
+        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(63, GridUnitType.Star) });
+        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(37, GridUnitType.Star) });
+
+        _procListView = new ListView
+        {
+            Height = 395,
+            Background = _pal.CardBg,
+            Foreground = _pal.TextPrimary,
+            BorderBrush = _pal.Border,
+            BorderThickness = new Thickness(1),
+            FontSize = 11.5
+        };
+        VirtualizingPanel.SetIsVirtualizing(_procListView, true);
+        VirtualizingPanel.SetVirtualizationMode(_procListView, VirtualizationMode.Recycling);
+
+        var gv = new GridView();
+        var hdrStyle = new Style(typeof(GridViewColumnHeader));
+        hdrStyle.Setters.Add(new Setter(Control.BackgroundProperty, _pal.SubSurfaceBg));
+        hdrStyle.Setters.Add(new Setter(Control.ForegroundProperty, _pal.TextSecondary));
+        hdrStyle.Setters.Add(new Setter(Control.BorderBrushProperty, _pal.Border));
+        hdrStyle.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0, 0, 1, 1)));
+        hdrStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(7, 5, 7, 5)));
+        hdrStyle.Setters.Add(new Setter(Control.FontWeightProperty, FontWeights.SemiBold));
+        hdrStyle.Setters.Add(new Setter(Control.FontSizeProperty, 11.0));
+        gv.ColumnHeaderContainerStyle = hdrStyle;
+
+        var itemStyle = new Style(typeof(ListViewItem));
+        itemStyle.Setters.Add(new Setter(Control.ForegroundProperty, _pal.TextPrimary));
+        itemStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(3, 3, 3, 3)));
+        _procListView.ItemContainerStyle = itemStyle;
+
+        gv.Columns.Add(new GridViewColumn { Header = "Processo", Width = 175, DisplayMemberBinding = new System.Windows.Data.Binding("Name") });
+        gv.Columns.Add(new GridViewColumn { Header = "PID", Width = 58, DisplayMemberBinding = new System.Windows.Data.Binding("Pid") });
+        gv.Columns.Add(new GridViewColumn { Header = "CPU %", Width = 62, DisplayMemberBinding = new System.Windows.Data.Binding("CpuPercent") { StringFormat = "{0:F1}%" } });
+        gv.Columns.Add(new GridViewColumn { Header = "Privado", Width = 78, DisplayMemberBinding = new System.Windows.Data.Binding("PrivateBytesMB") { StringFormat = "{0:F0} MB" } });
+        gv.Columns.Add(new GridViewColumn { Header = "Residente", Width = 78, DisplayMemberBinding = new System.Windows.Data.Binding("WorkingSetMB") { StringFormat = "{0:F0} MB" } });
+        gv.Columns.Add(new GridViewColumn { Header = "Estado", Width = 100, DisplayMemberBinding = new System.Windows.Data.Binding("StatusBadge") });
+        _procListView.Resources[SystemColors.HighlightBrushKey] = _pal.NavActiveBg;
+        _procListView.Resources[SystemColors.InactiveSelectionHighlightBrushKey] = _pal.NavActiveBg;
+        _procListView.Resources[SystemColors.HighlightTextBrushKey] = _pal.TextPrimary;
+        _procListView.Resources[SystemColors.InactiveSelectionHighlightTextBrushKey] = _pal.TextPrimary;
+        _procListView.View = gv;
+
+        var leftWrap = new Border { Margin = new Thickness(0, 0, 10, 0), Child = _procListView };
+        Grid.SetColumn(leftWrap, 0);
+        split.Children.Add(leftWrap);
+
+        _procInspectorHost = new StackPanel();
+        var rightCard = MakeCard(_procInspectorHost, new Thickness(14, 12, 14, 12));
+        rightCard.VerticalAlignment = VerticalAlignment.Stretch;
+        Grid.SetColumn(rightCard, 1);
+        split.Children.Add(rightCard);
+        _body.Children.Add(split);
+
+        RenderEmptyProcessInspector();
+
+        _procListView.SelectionChanged += (s, e) =>
+        {
+            if (_procListView.SelectedItem is ProcessItem sel)
+            {
+                _selectedProcId = sel.Identity;
+                UpdateProcessInspector(sel);
+            }
+        };
+        searchBox.TextChanged += (s, e) => { _procSearch = searchBox.Text; RenderProcessTable(); };
+        await RefreshProcessListAsync();
+    }
+
+    private void RenderEmptyProcessInspector()
+    {
+        _procInspectorHost.Children.Clear();
+        _procInspectorHost.Children.Add(new TextBlock { Text = "Inspetor de Processo", Foreground = _pal.TextPrimary, FontSize = 14, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 8) });
+        _procInspectorHost.Children.Add(new TextBlock { Text = "Selecione qualquer linha na tabela à esquerda para inspecionar caminho, assinatura digital, consumo de E/S, aplicar EcoQoS ou solicitar fechamento seguro.", Foreground = _pal.TextMuted, FontSize = 12, TextWrapping = TextWrapping.Wrap });
+        _procInspectorHost.Children.Add(MakeVisualGuideBox("Processos críticos do Windows, antivírus, anti-cheat e o próprio Ignite Pro ficam bloqueados em somente leitura.", false, forceMandatory: true));
+    }
+
+    private async Task RefreshProcessListAsync()
+    {
+        int gen = _generation;
+        _cachedProcs = await ProcessManager.CollectAsync();
+        if (gen != _generation || _procListView == null) return;
+        RenderProcessTable();
+    }
+
+    private void RenderProcessTable()
+    {
+        if (_procListView == null) return;
+        var q = (_procSearch ?? "").Trim();
+        var filtered = _cachedProcs.Where(p =>
+        {
+            if (_procOnlyUser && !p.IsCurrentUserSession) return false;
+            if (!string.IsNullOrEmpty(q) && p.Name.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0 && p.Pid.ToString() != q) return false;
+            return true;
+        });
+        var sorted = (_procSortCpu
+            ? filtered.OrderByDescending(p => p.CpuPercent).ThenByDescending(p => p.PrivateBytesMB).ThenBy(p => p.Pid)
+            : filtered.OrderByDescending(p => p.PrivateBytesMB).ThenByDescending(p => p.CpuPercent).ThenBy(p => p.Pid)).ToList();
+
+        _procListView.ItemsSource = sorted;
+        if (_selectedProcId.HasValue)
+        {
+            var match = sorted.FirstOrDefault(x => x.Identity.Equals(_selectedProcId.Value));
+            if (match != null) { _procListView.SelectedItem = match; UpdateProcessInspector(match); }
+        }
+        else if (sorted.Count > 0)
+        {
+            _procListView.SelectedIndex = 0;
+        }
+    }
+
+    private void UpdateProcessInspector(ProcessItem item)
+    {
+        _procInspectorHost.Children.Clear();
+        _procInspectorHost.Children.Add(new TextBlock { Text = item.Name, Foreground = _pal.TextPrimary, FontSize = 16, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis });
+        var badges = new WrapPanel { Margin = new Thickness(0, 5, 0, 10) };
+        var b1 = MakeBadge($"PID {item.Pid}"); b1.Margin = new Thickness(0, 0, 5, 4); badges.Children.Add(b1);
+        var b2 = MakeBadge(item.StatusBadge, accentStyle: item.EcoQoSActive); b2.Margin = new Thickness(0, 0, 5, 4); badges.Children.Add(b2);
+        badges.Children.Add(MakeBadge($"Sessão {item.SessionId}"));
+        _procInspectorHost.Children.Add(badges);
+
+        void KV(string k, string v)
+        {
+            _procInspectorHost.Children.Add(new TextBlock { Text = k, Foreground = _pal.TextMuted, FontSize = 10.5, Margin = new Thickness(0, 4, 0, 0) });
+            _procInspectorHost.Children.Add(new TextBlock { Text = v, Foreground = _pal.TextSecondary, FontSize = 11.5, TextWrapping = TextWrapping.Wrap });
+        }
+
+        KV("Editor / Assinatura", item.Publisher);
+        KV("Memória", $"{item.PrivateBytesMB:F1} MB privados • {item.WorkingSetMB:F1} MB residente");
+        KV("CPU & E/S", $"{item.CpuPercent:F1}% CPU • {item.IoBytesPerSec / 1024.0:F1} KB/s E/S");
+        KV("Caminho Local", item.ExecutablePath);
+        KV("Classificação", item.AccessNote);
+
+        _procInspectorHost.Children.Add(new Border { Height = 1, Background = _pal.Divider, Margin = new Thickness(0, 10, 0, 10) });
+
+        if (item.CanControl)
+        {
+            var bEco = MakePrimaryButton("silence", item.EcoQoSActive ? "Desativar EcoQoS" : "Ativar EcoQoS (Eficiência)", () =>
+            {
+                var (_, msg) = ProcessManager.SetEcoQoSSafe(item.Identity, !item.EcoQoSActive);
+                Notify(msg);
+                _ = RefreshProcessListAsync();
+            }, capsule: _theme == AppTheme.Gamer, height: 30, fontSize: 11.5);
+            bEco.Margin = new Thickness(0, 0, 0, 6);
+            _procInspectorHost.Children.Add(bEco);
+
+            var bPrio = MakeSecondaryButton("Prioridade: Abaixo do Normal", () =>
+            {
+                var (_, msg) = ProcessManager.SetPrioritySafe(item.Identity, ProcessPriorityClass.BelowNormal);
+                Notify(msg);
+                _ = RefreshProcessListAsync();
+            }, 28, 11.5);
+            bPrio.Margin = new Thickness(0, 0, 0, 6);
+            _procInspectorHost.Children.Add(bPrio);
+
+            if (ProcessManager.ModifiedProcesses.ContainsKey(item.Identity))
+            {
+                var bRes = MakeSecondaryButton("Restaurar Padrão", () =>
+                {
+                    var (_, msg) = ProcessManager.RestoreProcess(item.Identity);
+                    Notify(msg);
+                    _ = RefreshProcessListAsync();
+                }, 28, 11.5);
+                bRes.Margin = new Thickness(0, 0, 0, 6);
+                _procInspectorHost.Children.Add(bRes);
+            }
+
+            if (item.HasMainWindow)
+            {
+                _procInspectorHost.Children.Add(MakeSecondaryButton("Solicitar Fechamento Gracioso", async () =>
+                {
+                    if (!AskConfirm($"Solicitar fechamento gracioso de '{item.Name}' (PID {item.Pid})?\nSalve seus arquivos abertos antes. Não usa término forçado e não possui Desfazer.")) return;
+                    var (st, msg) = await ProcessManager.RequestGracefulCloseAsync(item.Identity);
+                    Notify($"[{st}] {msg}");
+                    await RefreshProcessListAsync();
+                }, 28, 11.5));
+            }
+        }
+        else
+        {
+            _procInspectorHost.Children.Add(MakeSecondaryButton("Somente Leitura (Protegido)", () => { }, 28, 11.5, disabled: true));
+        }
+    }
+
+    // =========================================================================
+    // 8. SERVIÇOS — LAYOUT: FLUENT 2 MASTER-DETAIL SCM INSPECTOR
+    // =========================================================================
+    private string _svcSearch = "";
+    private string _svcFilter = "Todos";
+    private List<ServiceInfoItem> _cachedServices;
+    private ServiceInfoItem _selectedService;
+    private StackPanel _svcInspectorHost;
+
+    private async void BuildServicesPage()
+    {
+        int gen = _generation;
+        _body.Children.Add(MakePageHeader(
+            "Ignite Pro / Sistema & Apps / Serviços",
+            "Serviços do Windows (SCM)",
+            "Inspeção nativa de gatilhos, início atrasado, dependências bidirecionais e impacto antes de qualquer alteração.",
+            MakePrimaryButton("settings", "Reconsultar SCM", () => BuildShellAndDraw(), capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13)));
+
+        var filterRow = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+        filterRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(240) });
+        filterRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        filterRow.Children.Add(MakeSearchBoxWithPlaceholder(_svcSearch, "Pesquisar serviço ou categoria…", out var searchBox));
+
+        var pills = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        foreach (var f in new[] { "Todos", "Homologados", "Em execução", "Manual", "Protegidos" })
+        {
+            string fl = f;
+            var btn = fl == _svcFilter
+                ? MakePrimaryButton(null, fl, () => { _svcFilter = fl; BuildShellAndDraw(); }, capsule: true, height: 28, fontSize: 11)
+                : MakeSecondaryButton(fl, () => { _svcFilter = fl; BuildShellAndDraw(); }, height: 28, fontSize: 11);
+            btn.Margin = new Thickness(4, 0, 0, 0);
+            pills.Children.Add(btn);
+        }
+        Grid.SetColumn(pills, 1);
+        filterRow.Children.Add(pills);
+        _body.Children.Add(filterRow);
+
+        var split = new Grid();
+        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(58, GridUnitType.Star) });
+        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(42, GridUnitType.Star) });
+
+        var svcListBox = new ListBox
+        {
+            Height = 395,
+            Background = _pal.CardBg,
+            Foreground = _pal.TextPrimary,
+            BorderBrush = _pal.Border,
+            BorderThickness = new Thickness(1),
+            HorizontalContentAlignment = HorizontalAlignment.Stretch
+        };
+        svcListBox.Resources[SystemColors.HighlightBrushKey] = _pal.NavActiveBg;
+        svcListBox.Resources[SystemColors.InactiveSelectionHighlightBrushKey] = _pal.NavActiveBg;
+        svcListBox.Resources[SystemColors.HighlightTextBrushKey] = _pal.TextPrimary;
+        svcListBox.Resources[SystemColors.InactiveSelectionHighlightTextBrushKey] = _pal.TextPrimary;
+        var leftWrap = new Border { Margin = new Thickness(0, 0, 10, 0), Child = svcListBox };
+        Grid.SetColumn(leftWrap, 0);
+        split.Children.Add(leftWrap);
+
+        _svcInspectorHost = new StackPanel();
+        var rightCard = MakeCard(_svcInspectorHost, new Thickness(14, 12, 14, 12));
+        Grid.SetColumn(rightCard, 1);
+        split.Children.Add(rightCard);
+        _body.Children.Add(split);
+
+        _svcInspectorHost.Children.Add(new TextBlock { Text = "Consultando Service Control Manager…", Foreground = _pal.TextMuted, FontSize = 12 });
+
+        _cachedServices = await Task.Run(() => ServiceManager.DiscoverAll());
+        if (gen != _generation) return;
+
+        Action renderSvcList = () =>
+        {
+            svcListBox.Items.Clear();
+            var q = (_svcSearch ?? "").Trim();
+            var filtered = _cachedServices.Where(s =>
+            {
+                if (_svcFilter == "Homologados" && !s.IsHomologated) return false;
+                if (_svcFilter == "Em execução" && s.Status != System.ServiceProcess.ServiceControllerStatus.Running) return false;
+                if (_svcFilter == "Manual" && s.StartTypeCode != "3") return false;
+                if (_svcFilter == "Protegidos" && !s.IsProtected) return false;
+                if (!string.IsNullOrEmpty(q) &&
+                    s.DisplayName.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0 &&
+                    s.ServiceName.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0 &&
+                    s.Category.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0) return false;
+                return true;
+            }).Take(100).ToList();
+
+            foreach (var svc in filtered)
+            {
+                var row = new Grid { Margin = new Thickness(4, 3, 4, 3) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var t = new StackPanel();
+                t.Children.Add(new TextBlock { Text = svc.DisplayName, Foreground = _pal.TextPrimary, FontSize = 12, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+                t.Children.Add(new TextBlock { Text = $"{svc.ServiceName} • {svc.StartTypeLabel} • {svc.StatusText}", Foreground = _pal.TextMuted, FontSize = 10.5 });
+                row.Children.Add(t);
+                var bdg = MakeBadge(svc.IsHomologated ? "Homologado" : svc.IsProtected ? "Protegido" : "Leitura", accentStyle: svc.IsHomologated);
+                Grid.SetColumn(bdg, 1);
+                row.Children.Add(bdg);
+                svcListBox.Items.Add(new ListBoxItem { Content = row, Tag = svc, Padding = new Thickness(4, 3, 4, 3) });
+            }
+            if (filtered.Count > 0)
+            {
+                svcListBox.SelectedIndex = 0;
+                UpdateServiceInspector(filtered[0]);
+            }
+        };
+
+        svcListBox.SelectionChanged += (s, e) =>
+        {
+            if (svcListBox.SelectedItem is ListBoxItem li && li.Tag is ServiceInfoItem svc)
+            {
+                _selectedService = svc;
+                UpdateServiceInspector(svc);
+            }
+        };
+        searchBox.TextChanged += (s, e) => { _svcSearch = searchBox.Text; renderSvcList(); };
+        renderSvcList();
+    }
+
+    private void UpdateServiceInspector(ServiceInfoItem svc)
+    {
+        _svcInspectorHost.Children.Clear();
+        _svcInspectorHost.Children.Add(new TextBlock { Text = svc.DisplayName, Foreground = _pal.TextPrimary, FontSize = 15, FontWeight = FontWeights.Bold, TextWrapping = TextWrapping.Wrap });
+        _svcInspectorHost.Children.Add(new TextBlock { Text = $"{svc.ServiceName} • Categoria: {svc.Category}", Foreground = _pal.TextMuted, FontSize = 11, Margin = new Thickness(0, 2, 0, 8) });
+
+        var badges = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+        var b1 = MakeBadge(svc.StatusText, accentStyle: svc.Status == System.ServiceProcess.ServiceControllerStatus.Running); b1.Margin = new Thickness(0, 0, 5, 4); badges.Children.Add(b1);
+        var b2 = MakeBadge(svc.StartTypeLabel); b2.Margin = new Thickness(0, 0, 5, 4); badges.Children.Add(b2);
+        if (svc.TriggerCount > 0) badges.Children.Add(MakeBadge($"{svc.TriggerCount} gatilho(s)"));
+        _svcInspectorHost.Children.Add(badges);
+
+        _svcInspectorHost.Children.Add(MakeVisualGuideBox(svc.ImpactText, false, forceMandatory: true));
+
+        void KV(string k, string v)
+        {
+            _svcInspectorHost.Children.Add(new TextBlock { Text = k, Foreground = _pal.TextMuted, FontSize = 10.5, Margin = new Thickness(0, 6, 0, 0) });
+            _svcInspectorHost.Children.Add(new TextBlock { Text = v, Foreground = _pal.TextSecondary, FontSize = 11.5, TextWrapping = TextWrapping.Wrap });
+        }
+        KV("Depende de", svc.DependsOn.Count > 0 ? string.Join(", ", svc.DependsOn) : "Nenhum");
+        KV("Dependentes", svc.Dependents.Count > 0 ? string.Join(", ", svc.Dependents) : "Nenhum");
+        KV("Início Atrasado / Por Usuário", $"{(svc.DelayedAutoStart ? "Sim" : "Não")} / {(svc.IsPerUser ? "Sim" : "Não")}");
+        if (!string.IsNullOrEmpty(svc.BlockReason)) KV("Política de Segurança", svc.BlockReason);
+
+        _svcInspectorHost.Children.Add(new Border { Height = 1, Background = _pal.Divider, Margin = new Thickness(0, 10, 0, 10) });
+
+        if (svc.CanModifyStartMode)
+        {
+            bool isDisabled = svc.StartTypeCode == "4";
+            _svcInspectorHost.Children.Add(MakePrimaryButton("settings", isDisabled ? "Restaurar Modo Manual" : "Desativar Serviço Opcional", () =>
+            {
+                string next = isDisabled ? "3" : "4";
+                string nextLbl = isDisabled ? "Manual" : "Desativado";
+                if (AskConfirm($"Alterar '{svc.DisplayName}' para {nextLbl}?\nImpacto: {svc.ImpactText}\nReversível pelo Histórico: Sim"))
+                    RunSingleTask($"Serviço {svc.DisplayName} → {nextLbl}", () => Engine.Change(svc.ServiceName, next, $"Serviço {svc.DisplayName} ({nextLbl})"));
+            }, capsule: _theme == AppTheme.Gamer, height: 30, fontSize: 11.5));
+        }
+        else
+        {
+            _svcInspectorHost.Children.Add(MakeSecondaryButton(svc.IsProtected ? "Serviço Protegido (Somente Leitura)" : "Somente Leitura", () => { }, 28, 11.5, disabled: true));
+        }
+    }
+
+    // =========================================================================
+    // 9. INICIALIZAÇÃO — LAYOUT: DUAL-SCOPE SPLIT (HKCU EDITÁVEL vs HKLM PROTEGIDO)
+    // =========================================================================
+    private void BuildStartupManagerPage()
+    {
+        var entries = Engine.GetStartupEntries();
+        bool igniteOn = Engine.ReadState("start") == "1";
+
+        _body.Children.Add(MakePageHeader(
+            "Ignite Pro / Sistema & Apps / Inicialização",
+            "Gerenciador de Inicialização",
+            "Separação clara entre entradas da sua conta (HKCU — reversíveis) e entradas globais/drivers do computador (HKLM).",
+            MakePrimaryButton("startup", "Apps no Windows", () => LaunchExternal("ms-settings:startupapps"), capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13)));
+
+        // Hero Ignite Tray Card
+        var heroGrid = new Grid();
+        heroGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        heroGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var hl = new StackPanel();
+        hl.Children.Add(new TextBlock { Text = "Ignite Pro na Bandeja ao Iniciar", Foreground = _pal.TextPrimary, FontSize = 14.5, FontWeight = FontWeights.Bold });
+        hl.Children.Add(new TextBlock { Text = "Inicia minimizado em segundo plano sem consumir CPU de renderização (coleta pausada enquanto oculto).", Foreground = _pal.TextMuted, FontSize = 11.5, Margin = new Thickness(0, 2, 0, 0) });
+        heroGrid.Children.Add(hl);
+        var sw = Gauges.CreateToggleSwitch(_pal, igniteOn, on =>
+            RunSingleTask("Inicialização do Ignite Pro", () => Engine.Change("start", on ? "1" : "0", "Inicialização automática do Ignite Pro")),
+            "Iniciar Ignite Pro com o Windows");
+        Grid.SetColumn(sw, 1);
+        heroGrid.Children.Add(sw);
+        var heroCard = MakeCard(heroGrid, new Thickness(15, 12, 15, 12));
+        heroCard.Margin = new Thickness(0, 0, 0, 12);
+        _body.Children.Add(heroCard);
+
+        // 2-Column Split: HKCU (User) vs HKLM (Machine)
+        var split = new Grid();
+        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var hkcuItems = entries.Where(e => e.Scope.Contains("HKCU") && !e.Name.Equals("IgnitePro", StringComparison.OrdinalIgnoreCase)).ToList();
+        var hklmItems = entries.Where(e => e.Scope.Contains("HKLM")).ToList();
+
+        var leftSp = new StackPanel();
+        leftSp.Children.Add(new TextBlock { Text = $"Minha Conta — HKCU ({hkcuItems.Count} itens)", Foreground = _pal.TextPrimary, FontSize = 13.5, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 8) });
+        if (hkcuItems.Count == 0) leftSp.Children.Add(new TextBlock { Text = "Nenhuma outra entrada de usuário encontrada.", Foreground = _pal.TextMuted, FontSize = 12 });
+        bool f1 = true;
+        foreach (var e in hkcuItems)
+        {
+            if (!f1) leftSp.Children.Add(new Border { Height = 1, Background = _pal.Divider, Margin = new Thickness(0, 5, 0, 5) });
+            f1 = false;
+            var item = e;
+            leftSp.Children.Add(MakeCompactRackToggle(item.Name, $"{item.ImpactHint} ({item.ValueKind})", true, on =>
+            {
+                if (!on && AskConfirm($"Remover '{item.Name}' da inicialização desta conta?\nO valor original será salvo no Histórico para restauração."))
+                    RunSingleTask("Desativar inicialização • " + item.Name, () => Engine.Change("startup_hkcu:" + item.Name, "-", "Inicialização • " + item.Name));
+                else BuildShellAndDraw();
+            }));
+        }
+        var lc = MakeCard(leftSp, new Thickness(14, 12, 14, 12));
+        lc.Margin = new Thickness(0, 0, 7, 0);
+        Grid.SetColumn(lc, 0);
+        split.Children.Add(lc);
+
+        var rightSp = new StackPanel();
+        rightSp.Children.Add(new TextBlock { Text = $"Computador & Drivers — HKLM ({hklmItems.Count} protegidos)", Foreground = _pal.TextPrimary, FontSize = 13.5, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 8) });
+        if (hklmItems.Count == 0) rightSp.Children.Add(new TextBlock { Text = "Nenhuma entrada global detectada.", Foreground = _pal.TextMuted, FontSize = 12 });
+        bool f2 = true;
+        foreach (var e in hklmItems)
+        {
+            if (!f2) rightSp.Children.Add(new Border { Height = 1, Background = _pal.Divider, Margin = new Thickness(0, 5, 0, 5) });
+            f2 = false;
+            var g = new Grid();
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var ts = new StackPanel();
+            ts.Children.Add(new TextBlock { Text = e.Name, Foreground = _pal.TextPrimary, FontSize = 12, FontWeight = FontWeights.SemiBold });
+            ts.Children.Add(new TextBlock { Text = e.ImpactHint, Foreground = _pal.TextMuted, FontSize = 10.5 });
+            g.Children.Add(ts);
+            var lb = MakeBadge("Protegido");
+            Grid.SetColumn(lb, 1);
+            g.Children.Add(lb);
+            rightSp.Children.Add(g);
+        }
+        var rc = MakeCard(rightSp, new Thickness(14, 12, 14, 12));
+        rc.Margin = new Thickness(7, 0, 0, 0);
+        Grid.SetColumn(rc, 1);
+        split.Children.Add(rc);
+        _body.Children.Add(split);
+    }
+
+    // =========================================================================
+    // 10. HISTÓRICO — LAYOUT: VERTICAL TRANSACTIONAL TIMELINE
+    // =========================================================================
+    private string _histFilter = "Todas";
+
+    private void BuildHistoryPage()
+    {
+        _body.Children.Add(MakePageHeader(
+            "Ignite Pro / Controle / Histórico",
+            "Linha do Tempo de Alterações",
+            "Diário transacional v2 com backup automático, checksum SHA-256 e reversão segura por alvo.",
+            MakePrimaryButton("history", "Conferir Estado Atual", ReconcileAllJournalEntries, capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13)));
+
+        var pills = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
+        foreach (var f in new[] { "Todas", "Ativas", "Restauradas", "Conflitos" })
+        {
+            string fl = f;
+            var b = fl == _histFilter
+                ? MakePrimaryButton(null, fl, () => { _histFilter = fl; BuildShellAndDraw(); }, capsule: true, height: 27, fontSize: 11)
+                : MakeSecondaryButton(fl, () => { _histFilter = fl; BuildShellAndDraw(); }, height: 27, fontSize: 11);
+            b.Margin = new Thickness(0, 0, 6, 0);
+            pills.Children.Add(b);
+        }
+        _body.Children.Add(pills);
+
+        var items = Log.Where(e =>
+        {
+            if (_histFilter == "Ativas") return e.Status == "Aplicado" || e.Status == "Concluído";
+            if (_histFilter == "Restauradas") return e.Status == "Restaurado";
+            if (_histFilter == "Conflitos") return e.Status == "Conflito externo" || e.Status == "Aguardando verificação" || e.Status == "Pendente";
+            return true;
+        }).Take(40).ToList();
+
+        if (items.Count == 0)
+        {
+            _body.Children.Add(MakeCard(new TextBlock { Text = "Nenhuma operação registrada neste filtro. Todas as otimizações aplicadas aparecerão aqui com opção de Desfazer.", Foreground = _pal.TextMuted, FontSize = 12.5, Margin = new Thickness(4, 12, 4, 12) }));
+            return;
+        }
+
+        foreach (var entry in items)
+        {
+            var e = entry;
+            Brush stripColor = e.Status == "Restaurado" ? ThemePalette.B("#22C55E")
+                             : (e.Status == "Aplicado" || e.Status == "Concluído") ? _pal.Accent
+                             : ThemePalette.B("#F59E0B");
+
+            var rowGrid = new Grid();
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(4) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            rowGrid.Children.Add(new Border { Width = 4, Background = stripColor, CornerRadius = new CornerRadius(2), Margin = new Thickness(0, 2, 0, 2) });
+
+            var mid = new StackPanel { Margin = new Thickness(12, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
+            mid.Children.Add(new TextBlock { Text = e.Label, Foreground = _pal.TextPrimary, FontSize = 13, FontWeight = FontWeights.Bold });
+            mid.Children.Add(new TextBlock { Text = $"{e.When} • {e.Status} • Escopo: {e.Scope} • Antes: {e.PreState} → Depois: {e.PostStateExpected}", Foreground = _pal.TextMuted, FontSize = 11, Margin = new Thickness(0, 2, 0, 0) });
+            Grid.SetColumn(mid, 1);
+            rowGrid.Children.Add(mid);
+
+            var acts = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            if (!e.Irreversible && e.Status != "Restaurado" && e.Status != "Falhou" && e.Status != "Recusado")
+            {
+                acts.Children.Add(MakeSecondaryButton(Apps.ContainsKey(e.TargetId) ? "Reinstalar na Loja" : "Desfazer", () =>
+                {
+                    if (AskConfirm($"Restaurar esta operação?\n\n{e.Label}\nAntes: {e.PreState} | Atual esperado: {e.PostStateExpected}"))
+                        RunSingleTask("Restaurar: " + e.Label, () => { Engine.Undo(e); return new StepOutcome { Status = StepStatus.Applied, Message = "Restaurado com sucesso." }; });
+                }, 26, 11));
+                var chk = MakeSecondaryButton("Conferir", () => ReconcileSingleEntry(e), 26, 11);
+                chk.Margin = new Thickness(6, 0, 0, 0);
+                acts.Children.Add(chk);
+            }
+            else
+            {
+                acts.Children.Add(MakeBadge(e.Status, accentStyle: e.Status == "Restaurado"));
+            }
+            Grid.SetColumn(acts, 2);
+            rowGrid.Children.Add(acts);
+
+            var card = MakeCard(rowGrid, new Thickness(12, 10, 12, 10), 9);
+            card.Margin = new Thickness(0, 0, 0, 7);
+            _body.Children.Add(card);
+        }
+    }
+
+    private void ReconcileSingleEntry(JournalEntry e)
+    {
+        RunSingleTask("Conferir: " + e.Label, () =>
+        {
+            string now = Engine.ReadState(e.TargetId);
+            string st = Rules.CanUndo(e.PreState, now) ? "Restaurado" : Rules.CanUndo(e.PostStateExpected, now) ? "Aplicado" : "Conflito externo";
+            Engine.Journal.Complete(e, now, st);
+            return new StepOutcome { Status = StepStatus.Applied, Message = $"Estado atual: {st} ({now})." };
+        });
+    }
+
+    private void ReconcileAllJournalEntries()
+    {
+        var pending = Log.Where(e => !e.Irreversible && e.Status != "Restaurado").Take(15).ToList();
+        if (pending.Count == 0) { Notify("Não há entradas ativas ou pendentes para conferir."); return; }
+        RunBatchTasks(pending.Select(e => new BatchStep
+        {
+            Id = e.OperationId,
+            Name = "Conferir " + e.Label,
+            Work = () =>
+            {
+                string now = Engine.ReadState(e.TargetId);
+                string st = Rules.CanUndo(e.PreState, now) ? "Restaurado" : Rules.CanUndo(e.PostStateExpected, now) ? "Aplicado" : "Conflito externo";
+                Engine.Journal.Complete(e, now, st);
+                return new StepOutcome { Status = StepStatus.Applied, Message = st };
+            }
+        }).ToList());
+    }
+
+    // =========================================================================
+    // 11. CONFIGURAÇÕES — 4 SUBTABS: GERAL, ATUALIZAÇÕES & LGPD, MEU PC, SOBRE & WIKI
+    // =========================================================================
+    private int _settingsTab;
+    private string _wikiSearch = "";
+    private UpdateCheckResult _lastUpdateCheck;
+
+    private void BuildSettingsPage()
+    {
+        _body.Children.Add(MakePageHeader(
+            "Ignite Pro / Controle / Configurações",
+            "Configurações, Atualizações & Wiki",
+            "Aparência, atualização segura via GitHub (SHA-256 + LGPD), peças do seu computador e enciclopédia completa das funções.",
+            MakePrimaryButton("history", "Abrir Histórico", () => Navigate(AppPage.History), capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13)));
+
+        if (Engine.GamerModeActive)
+        {
+            var bg = new Grid();
+            bg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            bg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var bt = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            bt.Children.Add(new TextBlock { Text = "Modo Gamer Ativo — Tema Vermelho Global", Foreground = _pal.StatusPillFg, FontSize = 13, FontWeight = FontWeights.Bold });
+            bt.Children.Add(new TextBlock { Text = "Toda a interface permanece no tema Gamer enquanto o desempenho máximo estiver ligado.", Foreground = _pal.TextSecondary, FontSize = 11 });
+            bg.Children.Add(bt);
+            var off = MakePrimaryButton("check", "Desativar Modo Gamer", () => ToggleGamerExtremeMode(false), capsule: true, height: 30, fontSize: 11.5);
+            Grid.SetColumn(off, 1);
+            bg.Children.Add(off);
+            var bCard = MakeCard(bg, new Thickness(14, 9, 14, 9));
+            bCard.BorderBrush = _pal.Accent;
+            bCard.Margin = new Thickness(0, 0, 0, 10);
+            _body.Children.Add(bCard);
+        }
+
+        // 4 Clean Settings Subtabs
+        var stGrid = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+        for (int i = 0; i < 4; i++) stGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var stSpecs = new[]
+        {
+            ("settings", "Geral & Aparência"),
+            ("check", "Atualizações & LGPD"),
+            ("cpu", "Meu Computador (Peças)"),
+            ("info", "Sobre & Wiki")
+        };
+        for (int i = 0; i < 4; i++)
+        {
+            int idx = i;
+            UIElement b = _settingsTab == i
+                ? MakePrimaryButton(stSpecs[i].Item1, stSpecs[i].Item2, () => { _settingsTab = idx; BuildShellAndDraw(); }, capsule: false, height: 32, fontSize: 11.5)
+                : MakeSecondaryButton(stSpecs[i].Item2, () => { _settingsTab = idx; BuildShellAndDraw(); }, height: 32, fontSize: 11.5);
+            var w = new Border { Margin = new Thickness(i == 0 ? 0 : 4, 0, i == 3 ? 0 : 4, 0), Child = b };
+            Grid.SetColumn(w, i);
+            stGrid.Children.Add(w);
+        }
+        _body.Children.Add(stGrid);
+
+        switch (_settingsTab)
+        {
+            case 0: BuildSettingsGeneralTab(); break;
+            case 1: BuildSettingsUpdatesLgpdTab(); break;
+            case 2: BuildSettingsHardwareTab(); break;
+            case 3: BuildSettingsWikiTab(); break;
+        }
+    }
+
+    private void BuildSettingsGeneralTab()
+    {
+        var tGrid = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+        for (int i = 0; i < 3; i++) tGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var sw1 = MakeThemePreviewCard("Claro", "Fundo branco limpo • Alto contraste", "#F8FAFC", "#FFFFFF", "#E11D48", _theme == AppTheme.Light, () => SetTheme(AppTheme.Light));
+        var sw2 = MakeThemePreviewCard("Escuro", "Azul profundo • Conforto noturno", "#0E121D", "#1B2233", "#8B5CF6", _theme == AppTheme.Dark, () => SetTheme(AppTheme.Dark));
+        var sw3 = MakeThemePreviewCard("Gamer", "Preto carmesim • Modo Jogos", "#10070A", "#220D14", "#FF2A4B", _theme == AppTheme.Gamer, () => SetTheme(AppTheme.Gamer));
+        sw1.Margin = new Thickness(0, 0, 6, 0); Grid.SetColumn(sw1, 0);
+        sw2.Margin = new Thickness(4, 0, 4, 0); Grid.SetColumn(sw2, 1);
+        sw3.Margin = new Thickness(6, 0, 0, 0); Grid.SetColumn(sw3, 2);
+        tGrid.Children.Add(sw1); tGrid.Children.Add(sw2); tGrid.Children.Add(sw3);
+        _body.Children.Add(tGrid);
+
+        var rows = new StackPanel();
+        rows.Children.Add(MakeSettingRow("info", "Guias Visuais", "Mostrar explicações contextuais dentro dos cartões",
+            Gauges.CreateToggleSwitch(_pal, _guides, on => { _guides = on; if (_guides) File.Delete(PrefPath("noguides")); else File.WriteAllText(PrefPath("noguides"), "1"); BuildShellAndDraw(); }, "Guias Visuais")));
+        rows.Children.Add(new Border { Height = 1, Background = _pal.Divider });
+        rows.Children.Add(MakeSettingRow("check", "Notificações", "Exibir resumo quando uma otimização terminar",
+            Gauges.CreateToggleSwitch(_pal, _notifications, on => { _notifications = on; if (_notifications) File.Delete(PrefPath("nonotify")); else File.WriteAllText(PrefPath("nonotify"), "1"); }, "Notificações")));
+        rows.Children.Add(new Border { Height = 1, Background = _pal.Divider });
+
+        var pingBtns = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (var host in new[] { "1.1.1.1", "8.8.8.8", "9.9.9.9" })
+        {
+            string h = host;
+            var pb = TelemetryEngine.PingTargetHost == h
+                ? MakePrimaryButton(null, h, () => { TelemetryEngine.PingTargetHost = h; BuildShellAndDraw(); }, capsule: true, height: 24, fontSize: 11)
+                : MakeSecondaryButton(h, () => { TelemetryEngine.PingTargetHost = h; BuildShellAndDraw(); }, 24, 11);
+            pb.Margin = new Thickness(4, 0, 0, 0);
+            pingBtns.Children.Add(pb);
+        }
+        var modeBtn = MakeSecondaryButton(_lightModeSampling ? "Intervalo: 5s (Leve)" : "Intervalo: 2s", () =>
+        {
+            _lightModeSampling = !_lightModeSampling;
+            _timer.Interval = TimeSpan.FromSeconds(_lightModeSampling ? 5 : 2);
+            BuildShellAndDraw();
+        }, 24, 11);
+        modeBtn.Margin = new Thickness(8, 0, 0, 0);
+        pingBtns.Children.Add(modeBtn);
+        rows.Children.Add(MakeSettingRow("network", "Ping ICMP & Frequência", "Servidor de referência de latência e taxa de coleta", pingBtns));
+        rows.Children.Add(new Border { Height = 1, Background = _pal.Divider });
+
+        var toolsBtns = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (var pair in new[] { ("Segurança", "windowsdefender:"), ("Drivers", "devmgmt.msc"), ("Update", "ms-settings:windowsupdate"), ("Rede/DNS", "ncpa.cpl"), ("Dados Locais", Engine.Root) })
+        {
+            var p = pair;
+            var b = MakeSecondaryButton(p.Item1, () => LaunchExternal(p.Item2), 25, 11);
+            b.Margin = new Thickness(4, 0, 0, 0);
+            toolsBtns.Children.Add(b);
+        }
+        rows.Children.Add(MakeSettingRow("settings", "Ferramentas do Windows", "Drivers, segurança, rede, atualizações e pasta do diário", toolsBtns));
+        _body.Children.Add(MakeCard(rows, new Thickness(14, 6, 14, 6)));
+    }
+
+    private void BuildSettingsUpdatesLgpdTab()
+    {
+        string currentRepo = UpdateService.LoadConfiguredRepo(Engine.Root);
+
+        // 1. Official Updates Card (Opt-in, HTTPS TLS 1.2+, Domain Allowlist, Mandatory SHA-256 — Zero personal/repo link exposed in UI!)
+        var updSp = new StackPanel();
+        var top = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var tl = new StackPanel();
+        tl.Children.Add(new TextBlock { Text = $"Atualizações Oficiais — Versão Atual: v{Rules.AppVersion}", Foreground = _pal.TextPrimary, FontSize = 14.5, FontWeight = FontWeights.Bold });
+        tl.Children.Add(new TextBlock { Text = "100% sob demanda (opt-in): nenhuma verificação automática em segundo plano. Valida conexão segura HTTPS (TLS 1.2+) e hash SHA-256 obrigatório antes de instalar.", Foreground = _pal.TextMuted, FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+        top.Children.Add(tl);
+
+        var statusBadge = MakeBadge(_lastUpdateCheck == null ? "Sob demanda" : _lastUpdateCheck.UpdateAvailable ? "Atualização disponível" : "Atualizado", accentStyle: _lastUpdateCheck?.UpdateAvailable == true);
+        Grid.SetColumn(statusBadge, 1);
+        top.Children.Add(statusBadge);
+        updSp.Children.Add(top);
+
+        var actBar = new Grid { Margin = new Thickness(0, 2, 0, 8) };
+        actBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        actBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        actBar.Children.Add(new TextBlock
+        {
+            Text = "Canal oficial verificado criptograficamente (SHA-256) • Zero envio de dados pessoais ou identificadores do PC.",
+            Foreground = _pal.TextSecondary,
+            FontSize = 11.5,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        var checkBtn = MakePrimaryButton("rocket", "Verificar Atualizações", async () =>
+        {
+            _footerBar.Visibility = Visibility.Visible;
+            _footerStatus.Text = "Verificando atualizações via HTTPS TLS 1.2+…";
+            _footerProgress.IsIndeterminate = true;
+            _lastUpdateCheck = await UpdateService.CheckLatestReleaseAsync(currentRepo);
+            _footerProgress.IsIndeterminate = false;
+            _footerStatus.Text = _lastUpdateCheck.StatusMessage;
+            BuildShellAndDraw();
+        }, capsule: true, height: 32, fontSize: 12);
+        Grid.SetColumn(checkBtn, 1);
+        actBar.Children.Add(checkBtn);
+        updSp.Children.Add(actBar);
+
+        if (_lastUpdateCheck != null)
+        {
+            var resBox = new StackPanel();
+            resBox.Children.Add(new TextBlock { Text = _lastUpdateCheck.StatusMessage, Foreground = _lastUpdateCheck.UpdateAvailable ? _pal.Accent : _pal.TextPrimary, FontSize = 12.5, FontWeight = FontWeights.SemiBold });
+            if (!string.IsNullOrWhiteSpace(_lastUpdateCheck.ReleaseNotes))
+                resBox.Children.Add(new TextBlock { Text = _lastUpdateCheck.ReleaseNotes, Foreground = _pal.TextMuted, FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 8), MaxHeight = 70 });
+
+            if (_lastUpdateCheck.UpdateAvailable && !string.IsNullOrEmpty(_lastUpdateCheck.InstallerDownloadUrl))
+            {
+                var actRow = new StackPanel { Orientation = Orientation.Horizontal };
+                actRow.Children.Add(MakePrimaryButton("check", $"Baixar, Verificar SHA-256 e Instalar (v{_lastUpdateCheck.LatestVersion})", async () =>
+                {
+                    if (!AskConfirm($"Baixar e verificar criptograficamente (SHA-256) o pacote '{_lastUpdateCheck.InstallerFileName}'?")) return;
+                    _footerBar.Visibility = Visibility.Visible;
+                    _footerStatus.Text = "Baixando e verificando hash SHA-256…";
+                    _footerProgress.IsIndeterminate = true;
+                    var (ok, path, msg) = await UpdateService.DownloadAndVerifyInstallerAsync(_lastUpdateCheck);
+                    _footerProgress.IsIndeterminate = false;
+                    _footerStatus.Text = msg;
+                    if (!ok) { MessageBox.Show(this, msg, "Ignite Pro • Verificação de Segurança", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+                    if (AskConfirm(msg + "\n\nFechar o Ignite Pro e executar o instalador atualizado agora?"))
+                    {
+                        Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+                        Close();
+                    }
+                }, capsule: true, height: 30, fontSize: 11.5));
+                resBox.Children.Add(actRow);
+            }
+            updSp.Children.Add(new Border { Background = _pal.SubSurfaceBg, BorderBrush = _pal.Border, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(11, 9, 11, 9), Child = resBox });
+        }
+
+        var updCard = MakeCard(updSp, new Thickness(15, 13, 15, 13));
+        updCard.BorderBrush = _pal.Accent;
+        updCard.Margin = new Thickness(0, 0, 0, 12);
+        _body.Children.Add(updCard);
+
+        // 2. LGPD (Lei nº 13.709/2018) & Security Compliance Panel
+        var lgpdSp = new StackPanel();
+        lgpdSp.Children.Add(new TextBlock { Text = "Privacidade, LGPD (Lei nº 13.709/2018) & Segurança de Dados", Foreground = _pal.TextPrimary, FontSize = 14, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 8) });
+
+        lgpdSp.Children.Add(MakeSettingRow("lock", "Privacy by Design & LGPD", "100% offline por padrão. Nenhum dado pessoal, IP, nome de usuário ou ID de máquina é enviado para fora do seu PC.", MakeBadge("Conforme LGPD", accentStyle: true), titleWidth: 235));
+        lgpdSp.Children.Add(new Border { Height = 1, Background = _pal.Divider });
+        lgpdSp.Children.Add(MakeSettingRow("check", "Segurança (OWASP / D36)", "TLS 1.2+, allowlist estrita de domínios oficiais e conferência SHA-256 obrigatória. Pacotes inválidos são descartados.", MakeBadge("SHA-256 + TLS 1.2+"), titleWidth: 235));
+        lgpdSp.Children.Add(new Border { Height = 1, Background = _pal.Divider });
+        lgpdSp.Children.Add(MakeSettingRow("settings", "Privilégio Mínimo & Driver-Free", "Interface roda como usuário padrão (asInvoker). Elevação UAC restrita a ações fixas do catálogo, sem injeção em jogos.", MakeBadge("Driver-Free"), titleWidth: 235));
+        lgpdSp.Children.Add(new Border { Height = 1, Background = _pal.Divider });
+        lgpdSp.Children.Add(MakeSettingRow("disk", "Seus Dados Locais (LGPD)", "Diário e perfis ficam apenas na pasta local (%LOCALAPPDATA%\\IgnitePro7). O desinstalador permite escolher apagar ou manter seus dados.",
+            MakeSecondaryButton("Abrir Pasta de Dados", () => LaunchExternal(Engine.Root), 25, 11), titleWidth: 235));
+
+        _body.Children.Add(MakeCard(lgpdSp, new Thickness(15, 11, 15, 11)));
+    }
+
+    private void BuildSettingsHardwareTab()
+    {
+        var parts = HardwareInventory.CollectDetailedParts(_snap);
+        var grid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2 };
+        foreach (var part in parts)
+        {
+            var sp = new StackPanel();
+            var top = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 4) };
+            top.Children.Add(VectorIcons.Create(part.IconKey, _pal.Accent, 16));
+            top.Children.Add(new TextBlock { Text = part.Category, Foreground = _pal.TextMuted, FontSize = 11, FontWeight = FontWeights.SemiBold, Margin = new Thickness(7, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+            sp.Children.Add(top);
+
+            sp.Children.Add(new TextBlock { Text = part.ModelName, Foreground = _pal.TextPrimary, FontSize = 14, FontWeight = FontWeights.Bold, TextWrapping = TextWrapping.Wrap });
+            sp.Children.Add(new TextBlock { Text = part.TechnicalSpecs, Foreground = _pal.Accent, FontSize = 11, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 6) });
+            sp.Children.Add(new TextBlock { Text = part.PlainExplanation, Foreground = _pal.TextSecondary, FontSize = 11.5, TextWrapping = TextWrapping.Wrap, LineHeight = 15.5 });
+            sp.Children.Add(MakeVisualGuideBox(part.HowIgniteHelps, false, forceMandatory: true));
+
+            var card = MakeCard(sp, new Thickness(13, 11, 13, 11));
+            card.Margin = new Thickness(0, 0, 8, 8);
+            grid.Children.Add(card);
+        }
+        _body.Children.Add(grid);
+    }
+
+    private void BuildSettingsWikiTab()
+    {
+        // App Overview Hero Card
+        var aboutSp = new StackPanel();
+        aboutSp.Children.Add(new TextBlock { Text = $"Sobre o Ignite Pro {Rules.DisplayVersion} (v{Rules.AppVersion})", Foreground = _pal.TextPrimary, FontSize = 15, FontWeight = FontWeights.Bold });
+        aboutSp.Children.Add(new TextBlock
+        {
+            Text = "O Ignite Pro é um otimizador de desempenho e central gamer nativo para Windows 10/11 (C# WPF), projetado para entregar fluidez real, baixa latência, controle total sobre apps/serviços/processos e telemetria honesta de hardware — sem driver de kernel, sem telemetria oculta e com reversão transacional de todas as alterações.",
+            Foreground = _pal.TextSecondary,
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 5, 0, 8),
+            LineHeight = 17
+        });
+        var focusRow = new WrapPanel();
+        foreach (var tag in new[] { "Desempenho Real (powrprof.dll)", "100% Reversível (Diário v2)", "Zero Driver de Kernel", "Seguro com Anti-Cheat", "Privacidade LGPD", "Remoção Edge sem quebrar WebView2" })
+        {
+            var b = MakeBadge(tag, accentStyle: true);
+            b.Margin = new Thickness(0, 0, 6, 4);
+            focusRow.Children.Add(b);
+        }
+        aboutSp.Children.Add(focusRow);
+        var aboutCard = MakeCard(aboutSp, new Thickness(15, 12, 15, 12));
+        aboutCard.Margin = new Thickness(0, 0, 0, 12);
+        _body.Children.Add(aboutCard);
+
+        // Searchable Interactive Wiki of All Functions!
+        var wikiTop = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+        wikiTop.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        wikiTop.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(285) });
+        wikiTop.Children.Add(new TextBlock { Text = "Wiki das Funções & Glossário Técnico", Foreground = _pal.TextPrimary, FontSize = 14, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center });
+        var searchEl = MakeSearchBoxWithPlaceholder(_wikiSearch, "Pesquisar na Wiki (ex.: EcoQoS, LGPD)…", out var wBox);
+        Grid.SetColumn(searchEl, 1);
+        wikiTop.Children.Add(searchEl);
+        _body.Children.Add(wikiTop);
+
+        var wikiEntries = new[]
+        {
+            ("Dashboard (Telemetria Real)", "Monitora CPU (uso e clock boost real via % Processor Performance), RAM (uso ativo + Standby Cache), GPU (VRAM global + temperatura WDDM sem driver) e Rede (ping ICMP, jitter e Mbps)."),
+            ("Modo Gamer Global & Perfis por Categoria", "Muda toda a interface para o tema vermelho carmesim, ativa o plano Ignite Máximo (100% núcleos, Turbo Agressivo, PROCFREQMAX=0, PCIe ASPM e USB Suspend desligados), aplica EcoQoS em apps de fundo e organiza jogos em categorias com arquivos individuais .cfg."),
+            ("Energia & CPU (CPMINCORES / PERFBOOSTMODE / PROCFREQMAX)", "CPMINCORES=100% evita que núcleos sejam estacionados; PERFBOOSTMODE=2 libera o Turbo Boost Agressivo (Precision Boost / Intel Turbo); PROCFREQMAX=0 remove qualquer teto artificial de MHz na tomada sem afetar a bateria."),
+            ("Por que o Clock difere do Gerenciador de Tarefas?", "Em builds recentes do Windows 11 com CPUs AMD Ryzen, o Gerenciador de Tarefas pode travar visualmente no clock base (ex.: 3,40 GHz). O Ignite Pro lê o contador real de hardware APERF/MPERF (% Processor Performance), exibindo o boost verdadeiro (ex.: 3,66 GHz)."),
+            ("Memory Cleaner (Working Set vs Standby Cache)", "O Standby Cache guarda arquivos recentes para abrir programas mais rápido e o Windows libera sozinho quando um jogo precisa. O botão Otimizar Working Set reduz apenas memória ociosa de apps em segundo plano sem destruir o cache do sistema."),
+            ("Disk Optimizer (TRIM & Proteção contra Symlinks)", "Exibe todas as unidades (SSD/HDD/USB), limpa pastas temporárias ignorando links simbólicos (ReparsePoint) e pastas pessoais, e abre o otimizador nativo do Windows para TRIM seguro em SSDs."),
+            ("Desinstalar Apps & Microsoft Edge (WebView2 Preservado)", "Inventaria programas Desktop (Win32/MSI), apps da Microsoft Store (UWP) e o Microsoft Edge. Remove o navegador Edge via setup.exe oficial mantendo 100% intacto o Microsoft Edge WebView2 Runtime usado por aplicativos do Windows."),
+            ("Processos (Identidade Composta & EcoQoS)", "Verifica PID + Hora de Criação + Sessão no mesmo handle para impedir erro por PID reciclado. EcoQoS (Modo Eficiência) reduz consumo de tarefas de fundo. Fechar programa envia sinal gracioso pela janela, sem matar documentos não salvos."),
+            ("Serviços do Windows (SCM)", "Consulta gatilhos, início atrasado e dependências bidirecionais via advapi32.dll. Protege Defender, Firewall, Update, áudio, rede e anti-cheat; permite alternar apenas serviços opcionais homologados, parados e sem dependentes."),
+            ("Histórico (Diário Transacional v2)", "Grava a intenção em disco com checksum SHA-256 e backup .bak antes de tocar no Windows. Detecta alterações externas para não sobrescrever ajustes manuais e permite desfazer operações independentes em qualquer ordem."),
+            ("Executor de Scripts (.ps1 / .bat)", "Ambiente 100% limpo (sem scripts pré-selecionados) para escrever, colar ou importar seus próprios arquivos PowerShell (.ps1) ou Batch (.bat), executar sob demanda e acompanhar a saída do console em tempo real."),
+            ("Atualizador Seguro GitHub (SHA-256 & LGPD)", "100% sob demanda (nunca conecta sem seu clique). Consulta o repositório oficial no GitHub via TLS 1.2+ sem enviar dados pessoais e exige conferência criptográfica SHA-256 antes de instalar qualquer atualização.")
+        };
+
+        var listHost = new StackPanel();
+        Action renderWiki = () =>
+        {
+            listHost.Children.Clear();
+            string q = (_wikiSearch ?? "").Trim();
+            var filtered = wikiEntries.Where(w => string.IsNullOrEmpty(q) ||
+                w.Item1.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                w.Item2.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+
+            bool first = true;
+            foreach (var entry in filtered)
+            {
+                if (!first) listHost.Children.Add(new Border { Height = 1, Background = _pal.Divider, Margin = new Thickness(0, 6, 0, 6) });
+                first = false;
+                var sp = new StackPanel { Margin = new Thickness(0, 2, 0, 2) };
+                sp.Children.Add(new TextBlock { Text = entry.Item1, Foreground = _pal.Accent, FontSize = 12.5, FontWeight = FontWeights.Bold });
+                sp.Children.Add(new TextBlock { Text = entry.Item2, Foreground = _pal.TextSecondary, FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0), LineHeight = 16 });
+                listHost.Children.Add(sp);
+            }
+        };
+        wBox.TextChanged += (s, e) => { _wikiSearch = wBox.Text; renderWiki(); };
+        renderWiki();
+        _body.Children.Add(MakeCard(listHost, new Thickness(14, 10, 14, 10)));
+    }
+
+    private Border MakeThemePreviewCard(string title, string desc, string bgHex, string cardHex, string accHex, bool active, Action onClick)
+    {
+        var sp = new StackPanel();
+        var swatch = new Border { Height = 44, CornerRadius = new CornerRadius(7), Background = ThemePalette.B(bgHex), BorderBrush = _pal.Border, BorderThickness = new Thickness(1), Padding = new Thickness(6), Margin = new Thickness(0, 0, 0, 8) };
+        var swGrid = new Grid();
+        swGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36) });
+        swGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        swGrid.Children.Add(new Border { Background = ThemePalette.B(cardHex), CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 6, 0) });
+        var rightMini = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        rightMini.Children.Add(new Border { Height = 7, Width = 64, HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(3), Background = ThemePalette.B(accHex), Margin = new Thickness(0, 0, 0, 5) });
+        rightMini.Children.Add(new Border { Height = 12, CornerRadius = new CornerRadius(4), Background = ThemePalette.B(cardHex) });
+        Grid.SetColumn(rightMini, 1);
+        swGrid.Children.Add(rightMini);
+        swatch.Child = swGrid;
+        sp.Children.Add(swatch);
+
+        sp.Children.Add(new TextBlock { Text = title + (active ? " • Ativo" : ""), Foreground = _pal.TextPrimary, FontSize = 14, FontWeight = FontWeights.Bold });
+        sp.Children.Add(new TextBlock { Text = desc, Foreground = _pal.TextMuted, FontSize = 11, Margin = new Thickness(0, 2, 0, 0) });
+
+        var c = MakeCard(sp, new Thickness(12, 10, 12, 10));
+        if (active) c.BorderBrush = _pal.Accent;
+        c.Cursor = System.Windows.Input.Cursors.Hand;
+        c.MouseLeftButtonUp += (s, e) => { if (!_busy) onClick(); };
+        return c;
+    }
+}
