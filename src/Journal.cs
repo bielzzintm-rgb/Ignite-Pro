@@ -353,6 +353,39 @@ public class JournalStore
         Save();
     }
 
+    public int ClearErrorEntries()
+    {
+        int removed = Entries.RemoveAll(e =>
+            e.Status == "Falhou" ||
+            e.Status == "Recusado" ||
+            e.Status == "Conflito externo" ||
+            e.Status == "Ignorado" ||
+            e.Status == "Aguardando verificação" ||
+            e.Status == "Pendente");
+        if (removed > 0) Save();
+        return removed;
+    }
+
+    public int ClearAllEntries()
+    {
+        int removed = Entries.Count;
+        Entries.Clear();
+        try { if (File.Exists(FilePath)) File.Delete(FilePath); } catch { }
+        try { if (File.Exists(BackupPath)) File.Delete(BackupPath); } catch { }
+        try { if (File.Exists(TempPath)) File.Delete(TempPath); } catch { }
+        return removed;
+    }
+
+    public string GetDiskSizeLabel()
+    {
+        long bytes = 0;
+        try { if (File.Exists(FilePath)) bytes += new FileInfo(FilePath).Length; } catch { }
+        try { if (File.Exists(BackupPath)) bytes += new FileInfo(BackupPath).Length; } catch { }
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024 * 1024) return $"{bytes / 1024.0:F1} KB";
+        return $"{bytes / (1024.0 * 1024.0):F2} MB";
+    }
+
     // P0 #1: Enforce target-level chaining on Undo (cannot undo an older change on the SAME target if a newer un-restored change exists on that target; independent targets A & B remain undoable in any order!)
     public string ValidateUndoOrder(JournalEntry targetEntry, string currentObservedState)
     {
