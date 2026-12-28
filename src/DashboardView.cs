@@ -463,7 +463,7 @@ public partial class MainWindow
 
         var libTitle = new StackPanel();
         libTitle.Children.Add(new TextBlock { Text = "Launcher Rápido & Biblioteca de Perfis por Categoria", Foreground = _pal.TextPrimary, FontSize = 14, FontWeight = FontWeights.Bold });
-        libTitle.Children.Add(new TextBlock { Text = $"Perfis salvos em arquivos individuais: {GameProfileManager.ProfilesDir}", Foreground = _pal.TextMuted, FontSize = 10.5 });
+        libTitle.Children.Add(new TextBlock { Text = "Perfis salvos em arquivos individuais (%LOCALAPPDATA%\\IgnitePro7\\gaming\\profiles)", Foreground = _pal.TextMuted, FontSize = 10.5 });
         libHeader.Children.Add(libTitle);
 
         var libActions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -476,8 +476,8 @@ public partial class MainWindow
                 foreach (var g in found) GameProfileManager.SaveProfile(g);
                 BuildShellAndDraw();
             }
-        }, 26, 11));
-        var newCatBtn = MakeSecondaryButton("+ Categoria", PromptAddGameCategory, 26, 11);
+        }, 28, 11, iconKey: "search", variant: "accent"));
+        var newCatBtn = MakeSecondaryButton("Categoria", PromptAddGameCategory, 28, 11, iconKey: "plus");
         newCatBtn.Margin = new Thickness(6, 0, 0, 0);
         libActions.Children.Add(newCatBtn);
         var addExeBtn = MakePrimaryButton("plus", "Adicionar Jogo", () => AddNewGameExe(), capsule: true, height: 28, fontSize: 11);
@@ -649,7 +649,7 @@ public partial class MainWindow
         sp.Children.Add(top);
 
         var footer = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 9, 0, 0) };
-        footer.Children.Add(MakePrimaryButton("flame", "Jogar", () => LaunchGameProfile(gp), capsule: true, height: 26, fontSize: 11));
+        footer.Children.Add(MakePrimaryButton("play", "Jogar", () => LaunchGameProfile(gp), capsule: true, height: 26, fontSize: 11));
         var cfgBtn = MakeSecondaryButton("Perfil", () => { _editingGameProfile = gp; BuildShellAndDraw(); }, 26, 11);
         cfgBtn.Margin = new Thickness(6, 0, 0, 0);
         footer.Children.Add(cfgBtn);
@@ -693,7 +693,7 @@ public partial class MainWindow
         sp.Children.Add(MakeSettingRow("ram", "Otimizar Working Set antes de abrir", "Reduz memória ociosa de fundo sem tocar no cache do sistema.", Gauges.CreateToggleSwitch(_pal, gp.TrimMemoryOnLaunch, on => gp.TrimMemoryOnLaunch = on, "Trim RAM")));
 
         var btnRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
-        btnRow.Children.Add(MakePrimaryButton("check", "Salvar Perfil", () =>
+        btnRow.Children.Add(MakePrimaryButton("save", "Salvar Perfil", () =>
         {
             if (catCombo.SelectedItem is string chosen) gp.Category = chosen;
             GameProfileManager.SaveProfile(gp);

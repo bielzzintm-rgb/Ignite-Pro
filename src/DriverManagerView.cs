@@ -24,7 +24,7 @@ public partial class MainWindow
             "Ignite Pro / Sistema & Apps / Drivers",
             "Drivers & Hardware (WHQL)",
             "Inventário completo dos drivers instalados, busca oficial WHQL via Microsoft Update, backup pnputil e portais oficiais dos fabricantes do seu PC.",
-            MakePrimaryButton("cpu", _searchingWhql ? "Buscando WHQL…" : "Buscar Atualizações WHQL", () => _ = SearchWhqlDriversAsync(), capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13)));
+            MakePrimaryButton("download", _searchingWhql ? "Buscando WHQL…" : "Buscar Atualizações WHQL", () => _ = SearchWhqlDriversAsync(), capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13)));
 
         if (_cachedDrivers == null)
         {
@@ -86,17 +86,17 @@ public partial class MainWindow
                 catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223) { }
                 catch (Exception ex) { Notify("Erro ao iniciar backup: " + ex.Message); }
             }
-        }, 28, 11));
+        }, 29, 11, iconKey: "backup", variant: "accent"));
 
-        var optUpdBtn = MakeSecondaryButton("Drivers Opcionais (Windows)", () => LaunchExternal("ms-settings:windowsupdate-optionalupdates"), 28, 11);
+        var optUpdBtn = MakeSecondaryButton("Drivers Opcionais (Windows)", () => LaunchExternal("ms-settings:windowsupdate-optionalupdates"), 29, 11, iconKey: "external");
         optUpdBtn.Margin = new Thickness(6, 0, 0, 0);
         toolsRow.Children.Add(optUpdBtn);
 
-        var devMgmtBtn = MakeSecondaryButton("Gerenciador", () => LaunchExternal("devmgmt.msc"), 28, 11);
+        var devMgmtBtn = MakeSecondaryButton("Gerenciador", () => LaunchExternal("devmgmt.msc"), 29, 11, iconKey: "driver");
         devMgmtBtn.Margin = new Thickness(6, 0, 0, 0);
         toolsRow.Children.Add(devMgmtBtn);
 
-        var refBtn = MakeSecondaryButton("Reescanear", () => { _cachedDrivers = null; BuildShellAndDraw(); }, 28, 11);
+        var refBtn = MakeSecondaryButton("Reescanear", () => { _cachedDrivers = null; BuildShellAndDraw(); }, 29, 11, iconKey: "refresh");
         refBtn.Margin = new Thickness(6, 0, 0, 0);
         toolsRow.Children.Add(refBtn);
 
@@ -110,7 +110,7 @@ public partial class MainWindow
             foreach (var vp in inv.VendorPortals)
             {
                 var portal = vp;
-                var vb = MakeSecondaryButton($"{portal.VendorName} ({portal.DetectedHardware})", () => LaunchExternal(portal.OfficialUrl), 26, 11);
+                var vb = MakeSecondaryButton($"{portal.VendorName} ({portal.DetectedHardware})", () => LaunchExternal(portal.OfficialUrl), 27, 11, iconKey: "external");
                 vb.Margin = new Thickness(0, 0, 6, 4);
                 vWrap.Children.Add(vb);
             }
@@ -142,7 +142,7 @@ public partial class MainWindow
 
             if (_lastWhqlResult.Updates.Count > 0)
             {
-                var instBtn = MakePrimaryButton("check", "Instalar Drivers WHQL (UAC)", () =>
+                var instBtn = MakePrimaryButton("download", "Instalar Drivers WHQL (UAC)", () =>
                 {
                     if (AskConfirm($"Baixar e instalar {_lastWhqlResult.Updates.Count} driver(s) oficial(is) assinado(s) WHQL via Windows Update Agent?\n\nO Windows solicitará autorização UAC."))
                     {

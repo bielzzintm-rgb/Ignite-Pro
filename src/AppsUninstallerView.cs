@@ -26,7 +26,7 @@ public partial class MainWindow
             "Ignite Pro / Sistema & Apps / Desinstalar Apps",
             "Desinstalar Apps & Microsoft Edge",
             "Aba dedicada para remover qualquer aplicativo instalado, programas Desktop, apps da Loja e o Microsoft Edge preservando o WebView2.",
-            MakePrimaryButton("broom", "Atualizar Inventário", () => BuildShellAndDraw(), capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13)));
+            MakePrimaryButton("refresh", "Atualizar Inventário", () => BuildShellAndDraw(), capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13)));
 
         // Hero Banner: Microsoft Edge Safe Removal (Prominent, Transparent, WebView2 Protected!)
         var edgeGrid = new Grid();
@@ -89,7 +89,7 @@ public partial class MainWindow
         var edgeRight = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         if (edge.IsInstalled)
         {
-            edgeRight.Children.Add(MakePrimaryButton("broom", "Desinstalar Edge", () => ConfirmAndUninstallEdge(edge), capsule: true, height: 38, fontSize: 13));
+            edgeRight.Children.Add(MakePrimaryButton("trash", "Desinstalar Edge", () => ConfirmAndUninstallEdge(edge), capsule: true, height: 38, fontSize: 13));
         }
         else
         {
@@ -180,11 +180,11 @@ public partial class MainWindow
 
                 if (item.IsProtected)
                 {
-                    rightStack.Children.Add(MakeSecondaryButton("Protegido", () => { }, 24, 11, disabled: true));
+                    rightStack.Children.Add(MakeSecondaryButton("Protegido", () => { }, 26, 11, disabled: true, iconKey: "shield"));
                 }
                 else if (item.IsMicrosoftEdge)
                 {
-                    rightStack.Children.Add(MakeSecondaryButton("Desinstalar Edge", () => ConfirmAndUninstallEdge(edge), 24, 11));
+                    rightStack.Children.Add(MakeSecondaryButton("Desinstalar Edge", () => ConfirmAndUninstallEdge(edge), 26, 11, iconKey: "trash", variant: "danger"));
                 }
                 else if (item.Kind == "UWP")
                 {
@@ -198,7 +198,7 @@ public partial class MainWindow
                                 return new StepOutcome { Status = ok ? StepStatus.Applied : StepStatus.Failed, Message = msg };
                             });
                         }
-                    }, 24, 11));
+                    }, 26, 11, iconKey: "trash", variant: "danger"));
                 }
                 else
                 {
@@ -209,7 +209,7 @@ public partial class MainWindow
                             var (ok, msg) = AppUninstaller.LaunchWin32Uninstaller(item);
                             Notify(msg);
                         }
-                    }, 24, 11));
+                    }, 26, 11, iconKey: "trash", variant: "danger"));
                 }
 
                 string meta = $"{item.Publisher}" + (!string.IsNullOrEmpty(item.Version) ? $" • v{item.Version}" : "") + (!string.IsNullOrEmpty(item.SizeLabel) ? $" • {item.SizeLabel}" : "");
@@ -398,7 +398,7 @@ public partial class MainWindow
             var ids = Rules.Filter(selectedMap.Where(kv => kv.Value).Select(kv => kv.Key));
             File.WriteAllLines(PrefPath("profile"), ids);
             Notify($"Perfil salvo ({ids.Length} itens).");
-        }, 32, 12);
+        }, 34, 12, iconKey: "save", variant: "success");
         saveBtn.Margin = new Thickness(8, 0, 0, 0);
         btnRow.Children.Add(saveBtn);
         _body.Children.Add(btnRow);

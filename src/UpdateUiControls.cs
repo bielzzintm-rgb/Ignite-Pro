@@ -19,7 +19,7 @@ public partial class MainWindow
         bool hasUpdate = _lastUpdateCheck != null && _lastUpdateCheck.UpdateAvailable;
 
         var content = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        content.Children.Add(VectorIcons.Create(hasUpdate ? "sparkle" : "rocket", hasUpdate ? Brushes.White : _pal.TextMuted, 11.5));
+        content.Children.Add(VectorIcons.Create("download", hasUpdate ? Brushes.White : _pal.TextMuted, 11.5));
         content.Children.Add(new TextBlock
         {
             Text = hasUpdate
@@ -130,13 +130,13 @@ public partial class MainWindow
         g.Children.Add(left);
 
         var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        right.Children.Add(MakePrimaryButton("sparkle", "Atualizar Agora", () => _ = TriggerQuickUpdateDownloadAsync(), capsule: true, height: 29, fontSize: 11.5));
+        right.Children.Add(MakePrimaryButton("download", "Atualizar Agora", () => _ = TriggerQuickUpdateDownloadAsync(), capsule: true, height: 29, fontSize: 11.5));
 
         var detailsBtn = MakeSecondaryButton("Detalhes", () =>
         {
             _settingsTab = 1;
             Navigate(AppPage.Settings);
-        }, 29, 11.5);
+        }, 29, 11.5, iconKey: "info");
         detailsBtn.Margin = new Thickness(6, 0, 0, 0);
         right.Children.Add(detailsBtn);
 

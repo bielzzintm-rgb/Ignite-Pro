@@ -20,10 +20,10 @@ using Forms = System.Windows.Forms;
 using static Engine;
 using static Rules;
 
-[assembly: System.Reflection.AssemblyVersion("7.0.3.9")]
-[assembly: System.Reflection.AssemblyFileVersion("7.0.3.9")]
+[assembly: System.Reflection.AssemblyVersion("7.0.4.0")]
+[assembly: System.Reflection.AssemblyFileVersion("7.0.4.0")]
 [assembly: System.Reflection.AssemblyProduct("Ignite Pro")]
-[assembly: System.Reflection.AssemblyTitle("Ignite Pro 7.0 Preview 3.9")]
+[assembly: System.Reflection.AssemblyTitle("Ignite Pro 7.0 (v7.0.4.0)")]
 
 public enum AppPage
 {
@@ -60,10 +60,10 @@ public partial class MainWindow : Window
         }),
         ("SISTEMA & APPS", new[]
         {
-            (AppPage.Drivers, "cpu", "Drivers (WHQL)"),
-            (AppPage.UninstallApps, "broom", "Desinstalar Apps"),
+            (AppPage.Drivers, "driver", "Drivers (WHQL)"),
+            (AppPage.UninstallApps, "apps", "Desinstalar Apps"),
             (AppPage.Processes, "processes", "Processos"),
-            (AppPage.Services, "settings", "Serviços"),
+            (AppPage.Services, "services", "Serviços"),
             (AppPage.Startup, "rocket", "Inicialização")
         }),
         ("CONTROLE", new[]
@@ -827,7 +827,7 @@ public partial class MainWindow : Window
     {
         var sp = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         if (!string.IsNullOrEmpty(iconKey))
-            sp.Children.Add(VectorIcons.Create(iconKey, Brushes.White, 14, filled: iconKey == "sparkle" || iconKey == "flame"));
+            sp.Children.Add(VectorIcons.Create(iconKey, Brushes.White, 14, filled: iconKey == "sparkle" || iconKey == "flame" || iconKey == "play" || iconKey == "stop"));
         sp.Children.Add(new TextBlock
         {
             Text = text,
@@ -859,25 +859,73 @@ public partial class MainWindow : Window
         return btn;
     }
 
-    private Button MakeSecondaryButton(string text, Action onClick, double height = 28, double fontSize = 11.5, bool disabled = false)
+    private Button MakeSecondaryButton(string text, Action onClick, double height = 28, double fontSize = 11.5, bool disabled = false, string iconKey = null, string variant = "default")
     {
-        var bd = new Border
+        Brush bg = _pal.ButtonBg;
+        Brush border = _pal.ButtonBorder;
+        Brush fg = disabled ? _pal.TextMuted : _pal.TextPrimary;
+        Brush iconFg = disabled ? _pal.TextMuted : _pal.TextSecondary;
+
+        if (!disabled && variant == "danger")
         {
-            Background = _pal.ButtonBg,
-            BorderBrush = _pal.ButtonBorder,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(7),
-            Padding = new Thickness(11, 0, 11, 0),
-            Height = height,
-            Child = new TextBlock
+            bg = ThemePalette.B(_theme == AppTheme.Light ? "#FEF2F2" : "#22E11D48");
+            border = ThemePalette.B(_theme == AppTheme.Light ? "#FECACA" : "#66F43F5E");
+            fg = ThemePalette.B(_theme == AppTheme.Light ? "#B91C1C" : "#FDA4AF");
+            iconFg = ThemePalette.B(_theme == AppTheme.Light ? "#DC2626" : "#FB7185");
+        }
+        else if (!disabled && variant == "accent")
+        {
+            bg = ThemePalette.B(_theme == AppTheme.Light ? "#F5F3FF" : "#1F8B5CF6");
+            border = _pal.Accent;
+            fg = _pal.TextPrimary;
+            iconFg = _pal.Accent;
+        }
+        else if (!disabled && variant == "success")
+        {
+            bg = ThemePalette.B(_theme == AppTheme.Light ? "#F0FDF4" : "#1D22C55E");
+            border = ThemePalette.B(_theme == AppTheme.Light ? "#BBF7D0" : "#5922C55E");
+            fg = ThemePalette.B(_theme == AppTheme.Light ? "#15803D" : "#86EFAC");
+            iconFg = ThemePalette.B(_theme == AppTheme.Light ? "#16A34A" : "#4ADE80");
+        }
+
+        UIElement inner;
+        if (!string.IsNullOrEmpty(iconKey))
+        {
+            var sp = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            sp.Children.Add(VectorIcons.Create(iconKey, iconFg, Math.Max(11.5, fontSize + 1.0), filled: iconKey == "play" || iconKey == "stop"));
+            sp.Children.Add(new TextBlock
             {
                 Text = text,
-                Foreground = disabled ? _pal.TextMuted : _pal.TextPrimary,
+                Foreground = fg,
+                FontSize = fontSize,
+                FontWeight = FontWeights.Medium,
+                Margin = new Thickness(5.5, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            inner = sp;
+        }
+        else
+        {
+            inner = new TextBlock
+            {
+                Text = text,
+                Foreground = fg,
                 FontSize = fontSize,
                 FontWeight = FontWeights.Medium,
                 VerticalAlignment = VerticalAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Center
-            }
+            };
+        }
+
+        var bd = new Border
+        {
+            Background = bg,
+            BorderBrush = border,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(7),
+            Padding = new Thickness(string.IsNullOrEmpty(iconKey) ? 11 : 10, 0, string.IsNullOrEmpty(iconKey) ? 11 : 11, 0),
+            Height = height,
+            Child = inner
         };
 
         var btn = new Button

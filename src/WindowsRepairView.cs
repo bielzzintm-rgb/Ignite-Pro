@@ -180,7 +180,7 @@ public partial class MainWindow
             "Ignite Pro / Controle / Reparo do Windows",
             "Reparo & Integridade do Windows",
             "Ferramentas oficiais do Windows (DISM, SFC, Rede, Disco e Loja) executadas direto do System32 com progresso ao vivo.",
-            MakePrimaryButton("wrench", "Reparo Completo (DISM + SFC)", RunFullWindowsRepairSequence, capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13)));
+            MakePrimaryButton("shield", "Reparo Completo (DISM + SFC)", RunFullWindowsRepairSequence, capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13)));
 
         // Hero Banner: Recommended Microsoft Official Repair Order
         var heroGrid = new Grid();
@@ -211,8 +211,8 @@ public partial class MainWindow
         heroGrid.Children.Add(hLeft);
 
         var hRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        hRight.Children.Add(MakeSecondaryButton("Log CBS (SFC)", () => OpenSystemLogFile(@"Logs\CBS\CBS.log"), 30, 11.5));
-        var dismLogBtn = MakeSecondaryButton("Log DISM", () => OpenSystemLogFile(@"Logs\DISM\dism.log"), 30, 11.5);
+        hRight.Children.Add(MakeSecondaryButton("Log CBS (SFC)", () => OpenSystemLogFile(@"Logs\CBS\CBS.log"), 30, 11.5, iconKey: "doc", variant: "accent"));
+        var dismLogBtn = MakeSecondaryButton("Log DISM", () => OpenSystemLogFile(@"Logs\DISM\dism.log"), 30, 11.5, iconKey: "doc", variant: "accent");
         dismLogBtn.Margin = new Thickness(6, 0, 0, 0);
         hRight.Children.Add(dismLogBtn);
         Grid.SetColumn(hRight, 1);
@@ -326,7 +326,11 @@ public partial class MainWindow
             });
             row.Children.Add(info);
 
-            var runBtn = MakeSecondaryButton(action.RequiresAdmin ? "Executar (UAC)" : "Executar", () => RunRepairAction(action), 28, 11);
+            string btnIcon = action.Id.StartsWith("dism") || action.Id == "sfc_scannow" ? "wrench"
+                           : action.Id == "dns_flush" || action.Id == "net_reset" ? "network"
+                           : action.Id == "chkdsk_scan" ? "disk"
+                           : action.LaunchDirectGui ? "external" : "play";
+            var runBtn = MakeSecondaryButton(action.RequiresAdmin ? "Executar (UAC)" : "Executar", () => RunRepairAction(action), 29, 11, iconKey: btnIcon, variant: action.Id == "sfc_scannow" || action.Id == "dism_restore" ? "accent" : "default");
             runBtn.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(runBtn, 1);
             row.Children.Add(runBtn);

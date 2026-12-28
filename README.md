@@ -1,4 +1,4 @@
-# Ignite Pro 7.0 (`v7.0.3.9`)
+# Ignite Pro 7.0 (`v7.0.4.0`)
 
 **Otimizador de desempenho e central gamer nativo para Windows 10/11 (x64, C# WPF / .NET Framework 4.8+)** — focado em fluidez real, baixa latência, telemetria honesta **sem driver de kernel**, controle reversível de todas as alterações e conformidade integral com a **LGPD (Lei nº 13.709/2018)**.
 

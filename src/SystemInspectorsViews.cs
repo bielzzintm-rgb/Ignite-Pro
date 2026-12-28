@@ -29,7 +29,7 @@ public partial class MainWindow
             "Ignite Pro / Sistema & Apps / Processos",
             "Gerenciador de Processos",
             "Identidade composta (PID + criação + sessão), controle EcoQoS reversível e fechamento gracioso sem encerramento forçado.",
-            MakePrimaryButton("processes", "Atualizar Leitura", () => _ = RefreshProcessListAsync(), capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13)));
+            MakePrimaryButton("refresh", "Atualizar Leitura", () => _ = RefreshProcessListAsync(), capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13)));
 
         // Toolbar
         var bar = new Grid { Margin = new Thickness(0, 0, 0, 10) };
@@ -250,7 +250,7 @@ public partial class MainWindow
             "Ignite Pro / Sistema & Apps / Serviços",
             "Serviços do Windows (SCM)",
             "Inspeção nativa de gatilhos, início atrasado, dependências bidirecionais e impacto antes de qualquer alteração.",
-            MakePrimaryButton("settings", "Reconsultar SCM", () => BuildShellAndDraw(), capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13)));
+            MakePrimaryButton("refresh", "Reconsultar SCM", () => BuildShellAndDraw(), capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13)));
 
         var filterRow = new Grid { Margin = new Thickness(0, 0, 0, 10) };
         filterRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(240) });
@@ -382,7 +382,7 @@ public partial class MainWindow
         if (svc.CanModifyStartMode)
         {
             bool isDisabled = svc.StartTypeCode == "4";
-            _svcInspectorHost.Children.Add(MakePrimaryButton("settings", isDisabled ? "Restaurar Modo Manual" : "Desativar Serviço Opcional", () =>
+            _svcInspectorHost.Children.Add(MakePrimaryButton("services", isDisabled ? "Restaurar Modo Manual" : "Desativar Serviço Opcional", () =>
             {
                 string next = isDisabled ? "3" : "4";
                 string nextLbl = isDisabled ? "Manual" : "Desativado";
@@ -408,7 +408,7 @@ public partial class MainWindow
             "Ignite Pro / Sistema & Apps / Inicialização",
             "Gerenciador de Inicialização",
             "Separação clara entre entradas da sua conta (HKCU — reversíveis) e entradas globais/drivers do computador (HKLM).",
-            MakePrimaryButton("startup", "Apps no Windows", () => LaunchExternal("ms-settings:startupapps"), capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13)));
+            MakePrimaryButton("external", "Apps no Windows", () => LaunchExternal("ms-settings:startupapps"), capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13)));
 
         // Hero Ignite Tray Card
         var heroGrid = new Grid();
@@ -494,7 +494,7 @@ public partial class MainWindow
             "Ignite Pro / Controle / Histórico",
             "Linha do Tempo de Alterações",
             "Diário transacional v2 com backup automático, checksum SHA-256 e reversão segura por alvo.",
-            MakePrimaryButton("history", "Conferir Estado Atual", ReconcileAllJournalEntries, capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13)));
+            MakePrimaryButton("refresh", "Conferir Estado Atual", ReconcileAllJournalEntries, capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13)));
 
         var pills = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
         foreach (var f in new[] { "Todas", "Ativas", "Restauradas", "Conflitos" })
@@ -643,16 +643,16 @@ public partial class MainWindow
         var stSpecs = new[]
         {
             ("settings", "Geral & Aparência"),
-            ("check", "Atualizações & LGPD"),
+            ("shield", "Atualizações & LGPD"),
             ("cpu", "Meu Computador (Peças)"),
-            ("info", "Sobre & Wiki")
+            ("book", "Sobre & Wiki")
         };
         for (int i = 0; i < 4; i++)
         {
             int idx = i;
             UIElement b = _settingsTab == i
                 ? MakePrimaryButton(stSpecs[i].Item1, stSpecs[i].Item2, () => { _settingsTab = idx; BuildShellAndDraw(); }, capsule: false, height: 32, fontSize: 11.5)
-                : MakeSecondaryButton(stSpecs[i].Item2, () => { _settingsTab = idx; BuildShellAndDraw(); }, height: 32, fontSize: 11.5);
+                : MakeSecondaryButton(stSpecs[i].Item2, () => { _settingsTab = idx; BuildShellAndDraw(); }, height: 32, fontSize: 11.5, iconKey: stSpecs[i].Item1);
             var w = new Border { Margin = new Thickness(i == 0 ? 0 : 4, 0, i == 3 ? 0 : 4, 0), Child = b };
             Grid.SetColumn(w, i);
             stGrid.Children.Add(w);
@@ -772,7 +772,7 @@ public partial class MainWindow
         });
         actBar.Children.Add(autoRow);
 
-        var checkBtn = MakePrimaryButton("rocket", _checkingUpdates ? "Verificando…" : "Verificar Atualizações", () => _ = CheckForUpdatesSilentlyAsync(userInitiated: true), capsule: true, height: 32, fontSize: 12);
+        var checkBtn = MakePrimaryButton("download", _checkingUpdates ? "Verificando…" : "Verificar Atualizações", () => _ = CheckForUpdatesSilentlyAsync(userInitiated: true), capsule: true, height: 32, fontSize: 12);
         Grid.SetColumn(checkBtn, 1);
         actBar.Children.Add(checkBtn);
         updSp.Children.Add(actBar);
@@ -787,7 +787,7 @@ public partial class MainWindow
             if (_lastUpdateCheck.UpdateAvailable && !string.IsNullOrEmpty(_lastUpdateCheck.InstallerDownloadUrl))
             {
                 var actRow = new StackPanel { Orientation = Orientation.Horizontal };
-                actRow.Children.Add(MakePrimaryButton("check", $"Baixar, Verificar SHA-256 e Instalar (v{_lastUpdateCheck.LatestVersion})", async () =>
+                actRow.Children.Add(MakePrimaryButton("download", $"Baixar, Verificar SHA-256 e Instalar (v{_lastUpdateCheck.LatestVersion})", async () =>
                 {
                     if (!AskConfirm($"Baixar e verificar criptograficamente (SHA-256) o pacote '{_lastUpdateCheck.InstallerFileName}'?")) return;
                     _footerBar.Visibility = Visibility.Visible;
@@ -824,7 +824,7 @@ public partial class MainWindow
         lgpdSp.Children.Add(MakeSettingRow("settings", "Privilégio Mínimo & Driver-Free", "Interface roda como usuário padrão (asInvoker). Elevação UAC restrita a ações fixas do catálogo, sem injeção em jogos.", MakeBadge("Driver-Free"), titleWidth: 235));
         lgpdSp.Children.Add(new Border { Height = 1, Background = _pal.Divider });
         lgpdSp.Children.Add(MakeSettingRow("disk", "Seus Dados Locais (LGPD)", "Diário e perfis ficam apenas na pasta local (%LOCALAPPDATA%\\IgnitePro7). O desinstalador permite escolher apagar ou manter seus dados.",
-            MakeSecondaryButton("Abrir Pasta de Dados", () => LaunchExternal(Engine.Root), 25, 11), titleWidth: 235));
+            MakeSecondaryButton("Abrir Pasta de Dados", () => LaunchExternal(Engine.Root), 26, 11, iconKey: "folder"), titleWidth: 235));
 
         _body.Children.Add(MakeCard(lgpdSp, new Thickness(15, 11, 15, 11)));
     }

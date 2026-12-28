@@ -29,8 +29,8 @@ public partial class MainWindow
     private void BuildScriptRunnerPage()
     {
         var headerAction = _scriptRunning
-            ? MakeSecondaryButton("■ Parar Execução", StopRunningScript, 36, 12.5)
-            : MakePrimaryButton("terminal", "Executar (Run)", () => _ = ExecuteCurrentScriptAsync(), capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13);
+            ? MakeSecondaryButton("Parar Execução", StopRunningScript, 36, 12.5, iconKey: "stop", variant: "danger")
+            : MakePrimaryButton("play", "Executar (Run)", () => _ = ExecuteCurrentScriptAsync(), capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13);
 
         _body.Children.Add(MakePageHeader(
             "Ignite Pro / Controle / Executor de Scripts",
@@ -56,10 +56,10 @@ public partial class MainWindow
         batBtn.Margin = new Thickness(6, 0, 12, 0);
         leftTools.Children.Add(batBtn);
 
-        var insertBtn = MakeSecondaryButton("Inserir Arquivo (.ps1 / .bat)", InsertScriptFromFile, 30, 11.5);
+        var insertBtn = MakeSecondaryButton("Inserir Arquivo (.ps1 / .bat)", InsertScriptFromFile, 30, 11.5, iconKey: "folder", variant: "accent");
         leftTools.Children.Add(insertBtn);
 
-        var saveBtn = MakeSecondaryButton("Salvar", SaveScriptToFile, 30, 11.5);
+        var saveBtn = MakeSecondaryButton("Salvar", SaveScriptToFile, 30, 11.5, iconKey: "save", variant: "success");
         saveBtn.Margin = new Thickness(6, 0, 0, 0);
         leftTools.Children.Add(saveBtn);
 
@@ -71,7 +71,7 @@ public partial class MainWindow
             _scriptOutput = "";
             _scriptStatusText = "Pronto";
             BuildShellAndDraw();
-        }, 30, 11.5);
+        }, 30, 11.5, iconKey: "trash", variant: "danger");
         clearBtn.Margin = new Thickness(6, 0, 0, 0);
         leftTools.Children.Add(clearBtn);
 
@@ -193,8 +193,8 @@ public partial class MainWindow
             TextWrapping = TextWrapping.Wrap
         });
         var runSmall = _scriptRunning
-            ? MakeSecondaryButton("Parar", StopRunningScript, 28, 11.5)
-            : MakePrimaryButton("terminal", "Run", () => _ = ExecuteCurrentScriptAsync(), capsule: true, height: 28, fontSize: 11.5);
+            ? MakeSecondaryButton("Parar", StopRunningScript, 28, 11.5, iconKey: "stop", variant: "danger")
+            : MakePrimaryButton("play", "Run", () => _ = ExecuteCurrentScriptAsync(), capsule: true, height: 28, fontSize: 11.5);
         Grid.SetColumn(runSmall, 1);
         edFoot.Children.Add(runSmall);
         editorSp.Children.Add(edFoot);
@@ -246,12 +246,12 @@ public partial class MainWindow
             {
                 try { Clipboard.SetText(_scriptOutput); } catch { }
             }
-        }, 24, 10.5));
+        }, 25, 10.5, iconKey: "copy"));
         var clrOut = MakeSecondaryButton("Limpar Saída", () =>
         {
             _scriptOutput = "";
             if (_scriptConsoleBox != null) _scriptConsoleBox.Text = "";
-        }, 24, 10.5);
+        }, 25, 10.5, iconKey: "trash");
         clrOut.Margin = new Thickness(5, 0, 0, 0);
         conActs.Children.Add(clrOut);
         Grid.SetColumn(conActs, 1);
