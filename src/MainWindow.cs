@@ -20,10 +20,10 @@ using Forms = System.Windows.Forms;
 using static Engine;
 using static Rules;
 
-[assembly: System.Reflection.AssemblyVersion("7.0.6.0")]
-[assembly: System.Reflection.AssemblyFileVersion("7.0.6.0")]
+[assembly: System.Reflection.AssemblyVersion("7.0.6.1")]
+[assembly: System.Reflection.AssemblyFileVersion("7.0.6.1")]
 [assembly: System.Reflection.AssemblyProduct("Ignite Pro")]
-[assembly: System.Reflection.AssemblyTitle("Ignite Pro 7.0 (v7.0.6.0)")]
+[assembly: System.Reflection.AssemblyTitle("Ignite Pro 7.0 (v7.0.6.1)")]
 
 public enum AppPage
 {
@@ -176,6 +176,9 @@ public partial class MainWindow : Window
     {
         if (args.Length > 0 && args[0] == "--apply")
             return Engine.Admin(args);
+
+        if (args.Length >= 2 && args[0] == StartupModeHelper.BgLaunchArg)
+            return StartupModeHelper.RunBackgroundLauncher(args);
 
         string captureDir = null;
         for (int i = 0; i < args.Length - 1; i++)
