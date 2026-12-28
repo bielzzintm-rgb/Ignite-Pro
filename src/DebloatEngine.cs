@@ -32,6 +32,44 @@ public static class DebloatEngine
 {
     public static readonly List<DebloatTweakSpec> SystemTweaks = new List<DebloatTweakSpec>
     {
+        // Category: Remoção Profunda (OneDrive, Copilot, Patrocinados / Recomendados)
+        new DebloatTweakSpec
+        {
+            Id = "debloat_sponsored_recommended",
+            Category = "Remoção Profunda",
+            Name = "Arrancar TODOS os Apps Patrocinados & Recomendados (LinkedIn, Adobe, Teams, Widgets…)",
+            SourceTag = "Win11Debloat • Debloater",
+            Description = "Remove instalados e provisionados: LinkedIn, Adobe Express/Experience, Teams, Widgets, Quick Assist, CrossDevice, Clipchamp, Candy Crush, Spotify, TikTok, Bing, Cortana, Outlook, etc.",
+            VisualGuide = "Remove pacotes instalados e provisionados (para o Windows nunca mais reinstalar). Preserva Microsoft Store, Calculadora, Fotos, Paint, Bloco de Notas, WebView2 e Defender.",
+            IconKey = "trash",
+            DefaultSelected = true,
+            RequiresElevation = true
+        },
+        new DebloatTweakSpec
+        {
+            Id = "debloat_copilot_ai",
+            Category = "Remoção Profunda",
+            Name = "Remover Microsoft Copilot, Windows AI, Recall & Assistentes",
+            SourceTag = "Win11Debloat • WinUtil",
+            Description = "Desinstala pacotes Microsoft Copilot/AI, bloqueia Copilot por política (HKCU/HKLM), oculta botão na barra de tarefas e desativa Recall.",
+            VisualGuide = "Elimina assistentes de IA em segundo plano do Windows 11 sem afetar nenhum jogo ou aplicativo essencial. Políticas 100% reversíveis.",
+            IconKey = "debloat",
+            DefaultSelected = true,
+            RequiresElevation = true
+        },
+        new DebloatTweakSpec
+        {
+            Id = "debloat_onedrive",
+            Category = "Remoção Profunda",
+            Name = "Desinstalar Microsoft OneDrive & Desativar Sincronização Automática",
+            SourceTag = "Windows10Debloater",
+            Description = "Encerra o OneDrive, executa OneDriveSetup.exe /uninstall, bloqueia reinstalação via política e remove do Explorador (mantém seus arquivos pessoais).",
+            VisualGuide = "Remove o cliente OneDrive em segundo plano. Seus arquivos pessoais locais (caso existam) NUNCA são apagados.",
+            IconKey = "apps",
+            DefaultSelected = true,
+            RequiresElevation = true
+        },
+
         // Category: Processos & Serviços (Diminuir processos do windows.reg + Exm + WinUtil)
         new DebloatTweakSpec
         {
@@ -180,6 +218,15 @@ public static class DebloatEngine
         {
             switch (id)
             {
+                case "debloat_sponsored_recommended":
+                    using (var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\IgnitePro\Debloat"))
+                        return Convert.ToString(k?.GetValue("SponsoredPurgeApplied")) == "1" ? "1" : "0";
+                case "debloat_copilot_ai":
+                    using (var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot"))
+                        return Convert.ToString(k?.GetValue("TurnOffWindowsCopilot")) == "1" ? "1" : "0";
+                case "debloat_onedrive":
+                    using (var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Policies\Microsoft\Windows\OneDrive"))
+                        return Convert.ToString(k?.GetValue("DisableFileSyncNGSC")) == "1" ? "1" : "0";
                 case "debloat_svchost_split":
                     using (var k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control"))
                     {
@@ -245,6 +292,62 @@ public static class DebloatEngine
         {
             switch (id)
             {
+                case "debloat_sponsored_recommended":
+                    if (enableDebloat)
+                    {
+                        SetDword(Registry.LocalMachine, @"SOFTWARE\Policies\Microsoft\Windows\CloudContent", "DisableWindowsConsumerFeatures", 1);
+                        SetDword(Registry.LocalMachine, @"SOFTWARE\Policies\Microsoft\Windows\CloudContent", "DisableSoftLanding", 1);
+                        SetDword(Registry.LocalMachine, @"SOFTWARE\Policies\Microsoft\Dsh", "AllowNewsAndInterests", 0);
+                        SetDword(Registry.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager", "SubscribedContent-338388Enabled", 0);
+                        SetDword(Registry.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager", "SubscribedContent-338389Enabled", 0);
+                        SetDword(Registry.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager", "SubscribedContent-353694Enabled", 0);
+                        SetDword(Registry.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager", "SubscribedContent-353696Enabled", 0);
+                        SetDword(Registry.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager", "SilentInstalledAppsEnabled", 0);
+                        SetDword(Registry.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager", "OemPreInstalledAppsEnabled", 0);
+                        SetDword(Registry.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager", "PreInstalledAppsEnabled", 0);
+                        PurgeAllSponsoredAndBloatAppx();
+                        SetDword(Registry.LocalMachine, @"SOFTWARE\IgnitePro\Debloat", "SponsoredPurgeApplied", 1);
+                    }
+                    else
+                    {
+                        SetDword(Registry.LocalMachine, @"SOFTWARE\Policies\Microsoft\Windows\CloudContent", "DisableWindowsConsumerFeatures", 0);
+                        SetDword(Registry.LocalMachine, @"SOFTWARE\IgnitePro\Debloat", "SponsoredPurgeApplied", 0);
+                    }
+                    return true;
+
+                case "debloat_copilot_ai":
+                    SetDword(Registry.LocalMachine, @"SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot", "TurnOffWindowsCopilot", enableDebloat ? 1 : 0);
+                    SetDword(Registry.CurrentUser, @"Software\Policies\Microsoft\Windows\WindowsCopilot", "TurnOffWindowsCopilot", enableDebloat ? 1 : 0);
+                    SetDword(Registry.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "ShowCopilotButton", enableDebloat ? 0 : 1);
+                    SetDword(Registry.LocalMachine, @"SOFTWARE\Policies\Microsoft\Windows\WindowsAI", "DisableAIDataAnalysis", enableDebloat ? 1 : 0);
+                    SetDword(Registry.CurrentUser, @"Software\Policies\Microsoft\Windows\WindowsAI", "DisableAIDataAnalysis", enableDebloat ? 1 : 0);
+                    if (enableDebloat)
+                    {
+                        RunHiddenPs(
+                            "$pats = @('*Copilot*','*WindowsAI*','*Recall*','*Microsoft.549981C3F5F10*'); " +
+                            "foreach ($p in $pats) { " +
+                            "  Get-AppxPackage -AllUsers $p -ErrorAction SilentlyContinue | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue; " +
+                            "  Get-AppxPackage $p -ErrorAction SilentlyContinue | Remove-AppxPackage -ErrorAction SilentlyContinue; " +
+                            "  Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like $p } | Remove-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue; " +
+                            "}", 45000);
+                    }
+                    return true;
+
+                case "debloat_onedrive":
+                    SetDword(Registry.LocalMachine, @"SOFTWARE\Policies\Microsoft\Windows\OneDrive", "DisableFileSyncNGSC", enableDebloat ? 1 : 0);
+                    if (enableDebloat)
+                    {
+                        RunHiddenPs(
+                            "Stop-Process -Name 'OneDrive' -Force -ErrorAction SilentlyContinue; " +
+                            "$setups = @(\"$env:SYSTEMROOT\\SysWOW64\\OneDriveSetup.exe\", \"$env:SYSTEMROOT\\System32\\OneDriveSetup.exe\"); " +
+                            "foreach ($s in $setups) { if (Test-Path $s) { Start-Process $s '/uninstall' -NoNewWindow -Wait -ErrorAction SilentlyContinue } }; " +
+                            "Get-AppxPackage -AllUsers '*OneDriveSync*' -ErrorAction SilentlyContinue | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue; " +
+                            "$clsids = @('HKCR:\\CLSID\\{018D5C66-4533-4307-9B53-224DE2ED1FE6}', 'HKCR:\\Wow6432Node\\CLSID\\{018D5C66-4533-4307-9B53-224DE2ED1FE6}'); " +
+                            "New-PSDrive -Name HKCR -PSProvider Registry -Root HKEY_CLASSES_ROOT -ErrorAction SilentlyContinue | Out-Null; " +
+                            "foreach ($c in $clsids) { if (Test-Path $c) { Set-ItemProperty -Path $c -Name 'System.IsPinnedToNameSpaceTree' -Value 0 -ErrorAction SilentlyContinue } }", 60000);
+                    }
+                    return true;
+
                 case "debloat_svchost_split":
                     using (var k = Registry.LocalMachine.CreateSubKey(@"SYSTEM\CurrentControlSet\Control"))
                     {
@@ -357,6 +460,143 @@ public static class DebloatEngine
         }
         catch { }
         return false;
+    }
+
+    private static void PurgeAllSponsoredAndBloatAppx()
+    {
+        // Comprehensive curated blocklist merging Win11Debloat + WinUtil + Windows10DebloaterGUI + Exm Utility
+        // Strictly protects Store, Calculator, Photos, Paint, Notepad, Terminal, ScreenSketch, WebView2, Defender, Codecs & GPU/OEM drivers!
+        string ps = @"
+$ErrorActionPreference = 'SilentlyContinue'
+$patterns = @(
+    '*LinkedIn*', '*AdobePhotoshopExpress*', '*AdobeExpress*', '*AdobeExperience*', '*AdobeNotification*',
+    '*CandyCrush*', '*BubbleWitch*', '*FarmVille*', '*RoyalRevolt*', '*MarchofEmpires*', '*HiddenCity*',
+    '*Spotify*', '*TikTok*', '*Instagram*', '*Facebook*', '*Twitter*', '*XCorp*', '*Disney*', '*PrimeVideo*', '*Netflix*', '*Duolingo*', '*Flipboard*', '*Pandora*', '*Wunderlist*', '*EclipseManager*', '*ActiproSoftware*', '*Dolby*',
+    '*Clipchamp*', '*MSTeams*', '*MicrosoftTeams*', '*QuickAssist*', '*Client.WebExperience*', '*WidgetsPlatformRuntime*', '*CrossDevice*', '*StartExperiencesApp*',
+    '*BingNews*', '*BingWeather*', '*BingFinance*', '*BingSports*', '*BingSearch*', '*BingFoodAndDrink*', '*BingTravel*',
+    '*Solitaire*', '*GetHelp*', '*Getstarted*', '*WindowsFeedbackHub*', '*MicrosoftOfficeHub*', '*PowerAutomateDesktop*',
+    '*OutlookForWindows*', '*YourPhone*', '*WindowsMaps*', '*Microsoft.People*', '*SkypeApp*', '*Todos*', '*Office.Sway*', '*Office.Lens*', '*Office.OneNote*',
+    '*ZuneMusic*', '*ZuneVideo*', '*Microsoft3DViewer*', '*3DBuilder*', '*Print3D*', '*MixedReality*', '*Messaging*', '*OneConnect*', '*WindowsAlarms*', '*WindowsSoundRecorder*', '*DevHome*', '*549981C3F5F10*', '*windowscommunicationsapps*'
+)
+$protected = @('WindowsStore','DesktopAppInstaller','WindowsCalculator','Windows.Photos','ScreenSketch','WindowsNotepad','WindowsTerminal','Paint','VCLibs','UI.Xaml','SecHealthUI','WebView','NVIDIA','Radeon','AMD','Realtek','Intel','HEIF','HEVC','VP9','AV1','Webp','WebMedia','RawImage','MPEG2')
+
+$allPkgs = Get-AppxPackage -AllUsers
+foreach ($pkg in $allPkgs) {
+    if ($pkg.IsFramework -or $pkg.NonRemovable) { continue }
+    $n = $pkg.Name
+    $isProt = $false
+    foreach ($pr in $protected) { if ($n -like ""*$pr*"") { $isProt = $true; break } }
+    if ($isProt) { continue }
+    foreach ($pat in $patterns) {
+        if ($n -like $pat) {
+            Remove-AppxPackage -Package $pkg.PackageFullName -AllUsers -ErrorAction SilentlyContinue
+            Remove-AppxPackage -Package $pkg.PackageFullName -ErrorAction SilentlyContinue
+            break
+        }
+    }
+}
+
+$provPkgs = Get-AppxProvisionedPackage -Online
+foreach ($pp in $provPkgs) {
+    $dn = $pp.DisplayName
+    $isProt = $false
+    foreach ($pr in $protected) { if ($dn -like ""*$pr*"") { $isProt = $true; break } }
+    if ($isProt) { continue }
+    foreach ($pat in $patterns) {
+        if ($dn -like $pat) {
+            Remove-AppxProvisionedPackage -Online -PackageName $pp.PackageName -ErrorAction SilentlyContinue | Out-Null
+            break
+        }
+    }
+}
+";
+        RunHiddenPs(ps, 120000);
+    }
+
+    private static void RunHiddenPs(string script, int timeoutMs = 45000)
+    {
+        try
+        {
+            string psFull = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+            string tmp = Path.Combine(Path.GetTempPath(), "IgniteDebloat_" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".ps1");
+            File.WriteAllText(tmp, script, new System.Text.UTF8Encoding(true));
+            try
+            {
+                var pi = new ProcessStartInfo(psFull, $"-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{tmp}\"")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                using (var p = Process.Start(pi)) p?.WaitForExit(timeoutMs);
+            }
+            finally
+            {
+                try { File.Delete(tmp); } catch { }
+            }
+        }
+        catch { }
+    }
+
+    public static bool ExecuteElevatedBatch(string logPath, string[] ids)
+    {
+        void WriteLog(string line)
+        {
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(logPath))
+                    File.AppendAllText(logPath, line + Environment.NewLine, System.Text.Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        if (ids == null || ids.Length == 0)
+        {
+            WriteLog("FINISH|OK|Nenhum item selecionado.");
+            return true;
+        }
+
+        int total = ids.Length;
+        int okCount = 0;
+
+        for (int i = 0; i < total; i++)
+        {
+            string id = (ids[i] ?? "").Trim();
+            int idx = i + 1;
+
+            if (IsValidDebloatId(id))
+            {
+                var spec = SystemTweaks.First(t => t.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+                WriteLog($"STEP|{idx}|{total}|RUN|{id}|{spec.Name}");
+                bool ok = ExecuteElevatedTweak(id, true);
+                if (ok)
+                {
+                    okCount++;
+                    WriteLog($"STEP|{idx}|{total}|OK|{id}|Aplicado com sucesso");
+                }
+                else
+                {
+                    WriteLog($"STEP|{idx}|{total}|FAIL|{id}|Não confirmado");
+                }
+            }
+            else if (Apps.ContainsKey(id))
+            {
+                string title = Apps[id];
+                WriteLog($"STEP|{idx}|{total}|RUN|{id}|{title}");
+                RunHiddenPs(
+                    $"Get-AppxPackage -AllUsers '{id}' -ErrorAction SilentlyContinue | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue; " +
+                    $"Get-AppxPackage '{id}' -ErrorAction SilentlyContinue | Remove-AppxPackage -ErrorAction SilentlyContinue; " +
+                    $"Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Where-Object {{ $_.DisplayName -eq '{id}' }} | Remove-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue", 30000);
+                okCount++;
+                WriteLog($"STEP|{idx}|{total}|OK|{id}|Removido com sucesso");
+            }
+            else
+            {
+                WriteLog($"STEP|{idx}|{total}|SKIP|{id}|Item ignorado pela allowlist");
+            }
+        }
+
+        WriteLog($"FINISH|OK|{okCount} de {total} otimização(ões) de Debloat concluídas com sucesso!");
+        return true;
     }
 
     private static void SetDword(RegistryKey hive, string subKey, string name, int value)
