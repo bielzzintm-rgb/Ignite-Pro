@@ -15,12 +15,12 @@ SetCompressor /SOLID lzma
 BrandingText "Ignite Pro 7.0 • Windows x64"
 
 ; Metadados de versão no executável do instalador
-VIProductVersion "7.0.3.5"
+VIProductVersion "7.0.3.6"
 VIAddVersionKey "ProductName" "Ignite Pro 7.0"
 VIAddVersionKey "CompanyName" "Ignite Pro"
 VIAddVersionKey "FileDescription" "Instalador Oficial do Ignite Pro 7.0 (x64)"
-VIAddVersionKey "FileVersion" "7.0.3.5"
-VIAddVersionKey "ProductVersion" "7.0.3.5"
+VIAddVersionKey "FileVersion" "7.0.3.6"
+VIAddVersionKey "ProductVersion" "7.0.3.6"
 VIAddVersionKey "LegalCopyright" "Ignite Pro"
 
 ; Identidade visual alinhada à Auditoria UX/UI (Instalação & Desinstalação)
@@ -124,7 +124,7 @@ Section "Ignite Pro 7.0 (Aplicativo principal)" SecCore
   WriteUninstaller "$INSTDIR\Desinstalar.exe"
 
   WriteRegStr HKLM "${UNKEY}" "DisplayName" "Ignite Pro 7.0"
-  WriteRegStr HKLM "${UNKEY}" "DisplayVersion" "7.0.3.5"
+  WriteRegStr HKLM "${UNKEY}" "DisplayVersion" "7.0.3.6"
   WriteRegStr HKLM "${UNKEY}" "Publisher" "Ignite Pro"
   WriteRegStr HKLM "${UNKEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKLM "${UNKEY}" "DisplayIcon" "$INSTDIR\IgnitePro.exe"

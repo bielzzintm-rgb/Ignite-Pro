@@ -763,7 +763,7 @@ public partial class MainWindow
             RunSingleTask("Ativar Modo Gamer: Desempenho Extremo", () =>
             {
                 var (ok, msg) = Engine.ActivateGamerExtremeMode(true);
-                if (ok) Dispatcher.Invoke(() => { _theme = AppTheme.Gamer; });
+                if (ok && _gamerAutoRedTheme) Dispatcher.Invoke(() => { _theme = AppTheme.Gamer; });
                 return new StepOutcome { Status = ok ? StepStatus.Applied : StepStatus.Failed, Message = msg };
             });
         }

@@ -20,10 +20,10 @@ using Forms = System.Windows.Forms;
 using static Engine;
 using static Rules;
 
-[assembly: System.Reflection.AssemblyVersion("7.0.3.5")]
-[assembly: System.Reflection.AssemblyFileVersion("7.0.3.5")]
+[assembly: System.Reflection.AssemblyVersion("7.0.3.6")]
+[assembly: System.Reflection.AssemblyFileVersion("7.0.3.6")]
 [assembly: System.Reflection.AssemblyProduct("Ignite Pro")]
-[assembly: System.Reflection.AssemblyTitle("Ignite Pro 7.0 Preview 3.5")]
+[assembly: System.Reflection.AssemblyTitle("Ignite Pro 7.0 Preview 3.6")]
 
 public enum AppPage
 {
@@ -83,6 +83,7 @@ public partial class MainWindow : Window
     private bool _reading;
     private bool _guides = true;
     private bool _notifications = true;
+    private bool _gamerAutoRedTheme = true;
     private bool _lightModeSampling;
     private CancellationTokenSource _batchCts;
 
@@ -105,6 +106,64 @@ public partial class MainWindow : Window
 
     [DllImport("dwmapi.dll", PreserveSig = true)]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    // Fix WPF WindowStyle.None maximizing behind Windows Taskbar (WM_GETMINMAXINFO -> rcWork!)
+    private const int WM_GETMINMAXINFO = 0x0024;
+    private const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int x; public int y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MINMAXINFO
+    {
+        public POINT ptReserved;
+        public POINT ptMaxSize;
+        public POINT ptMaxPosition;
+        public POINT ptMinTrackSize;
+        public POINT ptMaxTrackSize;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT { public int left, top, right, bottom; }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+    private struct MONITORINFO
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr handle, uint flags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == WM_GETMINMAXINFO)
+        {
+            var mmi = (MINMAXINFO)Marshal.PtrToStructure(lParam, typeof(MINMAXINFO));
+            IntPtr monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            if (monitor != IntPtr.Zero)
+            {
+                var mi = new MONITORINFO { cbSize = Marshal.SizeOf(typeof(MONITORINFO)) };
+                if (GetMonitorInfo(monitor, ref mi))
+                {
+                    mmi.ptMaxPosition.x = Math.Abs(mi.rcWork.left - mi.rcMonitor.left);
+                    mmi.ptMaxPosition.y = Math.Abs(mi.rcWork.top - mi.rcMonitor.top);
+                    mmi.ptMaxSize.x = Math.Abs(mi.rcWork.right - mi.rcWork.left);
+                    mmi.ptMaxSize.y = Math.Abs(mi.rcWork.bottom - mi.rcWork.top);
+                }
+            }
+            Marshal.StructureToPtr(mmi, lParam, true);
+            handled = true;
+        }
+        return IntPtr.Zero;
+    }
 
     [STAThread]
     public static int MainApp(string[] args)
@@ -204,6 +263,7 @@ public partial class MainWindow : Window
             try
             {
                 var hwnd = new WindowInteropHelper(this).Handle;
+                HwndSource.FromHwnd(hwnd)?.AddHook(WndProc);
                 int pref = 2; // DWMWCP_ROUND
                 DwmSetWindowAttribute(hwnd, 33, ref pref, sizeof(int));
             }
@@ -250,10 +310,12 @@ public partial class MainWindow : Window
             if (_theme != AppTheme.Gamer) _themeBeforeGamer = _theme;
             _guides = !File.Exists(PrefPath("noguides"));
             _notifications = !File.Exists(PrefPath("nonotify"));
+            _gamerAutoRedTheme = !File.Exists(PrefPath("nogamerred"));
 
             if (Engine.GamerModeActive)
             {
-                _theme = AppTheme.Gamer;
+                if (_gamerAutoRedTheme) _theme = AppTheme.Gamer;
+                else if (_theme == AppTheme.Gamer) _theme = _themeBeforeGamer == AppTheme.Gamer ? AppTheme.Dark : _themeBeforeGamer;
                 _page = AppPage.GamingMode;
             }
             else if (_theme == AppTheme.Gamer)
@@ -298,29 +360,70 @@ public partial class MainWindow : Window
     private void UpdateWindowFramePadding()
     {
         if (_windowFrame != null)
-            _windowFrame.Margin = WindowState == WindowState.Maximized ? new Thickness(6) : new Thickness(0);
+        {
+            // WM_GETMINMAXINFO already constrains maximized bounds to rcWork (never clips behind Taskbar!)
+            _windowFrame.Margin = new Thickness(0);
+            _windowFrame.BorderThickness = WindowState == WindowState.Maximized ? new Thickness(0) : new Thickness(1);
+        }
+        try
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero)
+            {
+                int pref = WindowState == WindowState.Maximized ? 1 : 2; // 1=DONOTROUND, 2=ROUND
+                DwmSetWindowAttribute(hwnd, 33, ref pref, sizeof(int));
+            }
+        }
+        catch { }
+    }
+
+    private void SetGamerAutoRedTheme(bool enable)
+    {
+        _gamerAutoRedTheme = enable;
+        try
+        {
+            if (enable) File.Delete(PrefPath("nogamerred"));
+            else File.WriteAllText(PrefPath("nogamerred"), "1");
+        }
+        catch { }
+
+        if (Engine.GamerModeActive)
+        {
+            if (enable) _theme = AppTheme.Gamer;
+            else if (_theme == AppTheme.Gamer) _theme = _themeBeforeGamer == AppTheme.Gamer ? AppTheme.Dark : _themeBeforeGamer;
+        }
+        BuildShellAndDraw();
     }
 
     private void SetTheme(AppTheme newTheme, bool save = true)
     {
-        if (Engine.GamerModeActive && newTheme != AppTheme.Gamer)
+        // Users can freely switch to Escuro or Claro WITHOUT deactivating Modo Gamer performance!
+        if (Engine.GamerModeActive)
         {
-            if (AskConfirm("O Modo Gamer está ativo — toda a interface permanece no tema vermelho enquanto o desempenho máximo estiver ligado.\n\nDeseja desativar o Modo Gamer e voltar ao tema " + (newTheme == AppTheme.Light ? "Claro" : "Escuro") + "?"))
+            if (newTheme != AppTheme.Gamer)
             {
                 _themeBeforeGamer = newTheme;
-                ToggleGamerExtremeMode(false);
+                _gamerAutoRedTheme = false;
+                try { File.WriteAllText(PrefPath("nogamerred"), "1"); } catch { }
             }
-            return;
+            else
+            {
+                _gamerAutoRedTheme = true;
+                try { File.Delete(PrefPath("nogamerred")); } catch { }
+            }
+        }
+        else if (newTheme != AppTheme.Gamer)
+        {
+            _themeBeforeGamer = newTheme;
         }
 
-        if (newTheme != AppTheme.Gamer) _themeBeforeGamer = newTheme;
         _theme = newTheme;
         if (save)
         {
             try { File.WriteAllText(PrefPath("theme"), ((int)_theme).ToString()); } catch { }
         }
         if (_page == AppPage.Dashboard && _theme == AppTheme.Gamer && !Engine.GamerModeActive) _page = AppPage.GamingMode;
-        else if (_page == AppPage.GamingMode && _theme != AppTheme.Gamer) _page = AppPage.Dashboard;
+        else if (_page == AppPage.GamingMode && _theme != AppTheme.Gamer && !Engine.GamerModeActive) _page = AppPage.Dashboard;
         BuildShellAndDraw();
     }
 
@@ -329,13 +432,16 @@ public partial class MainWindow : Window
         _page = page;
         if (Engine.GamerModeActive)
         {
-            // Global Crimson Gamer Theme across EVERY tab and layout!
-            _theme = AppTheme.Gamer;
+            // Respect user preference: Crimson Global Theme if enabled, otherwise keep Dark/Light with Modo Gamer active!
+            if (_gamerAutoRedTheme) _theme = AppTheme.Gamer;
         }
         else if (_page == AppPage.GamingMode)
         {
-            if (_theme != AppTheme.Gamer) _themeBeforeGamer = _theme;
-            _theme = AppTheme.Gamer;
+            if (_gamerAutoRedTheme)
+            {
+                if (_theme != AppTheme.Gamer) _themeBeforeGamer = _theme;
+                _theme = AppTheme.Gamer;
+            }
         }
         else if (_page == AppPage.Dashboard && _theme == AppTheme.Gamer)
         {
@@ -378,9 +484,9 @@ public partial class MainWindow : Window
 
         var leftTitle = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
         leftTitle.Children.Add(VectorIcons.CreateLogo(16));
-        string titleSuffix = _theme == AppTheme.Gamer
-            ? (Engine.GamerModeActive ? " (Modo Gamer Ativo)" : " (Modo Gamer)")
-            : "";
+        string titleSuffix = Engine.GamerModeActive
+            ? " (Modo Gamer Ativo)"
+            : (_theme == AppTheme.Gamer ? " (Modo Gamer)" : "");
         _titleBarText = new TextBlock
         {
             Text = "Ignite Pro — PC System Optimizer" + titleSuffix,
@@ -1130,6 +1236,17 @@ public partial class MainWindow : Window
             UpdateLayout();
             SaveVisualPng(Path.Combine(outDir, ss.file));
         }
+        // Capture real maximized window to prove WM_GETMINMAXINFO never clips Seletor de Temas!
+        WindowState = WindowState.Maximized;
+        _theme = AppTheme.Dark;
+        _page = AppPage.Settings;
+        _settingsTab = 0;
+        BuildShellAndDraw();
+        UpdateLayout();
+        await Task.Delay(500);
+        UpdateLayout();
+        SaveVisualPng(Path.Combine(outDir, "23-Maximizado-TemaEscuro-ModoGamer.png"));
+        WindowState = WindowState.Normal;
         _settingsTab = 0;
     }
 

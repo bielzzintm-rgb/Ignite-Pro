@@ -617,12 +617,20 @@ public partial class MainWindow
             bg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             bg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var bt = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            bt.Children.Add(new TextBlock { Text = "Modo Gamer Ativo — Tema Vermelho Global", Foreground = _pal.StatusPillFg, FontSize = 13, FontWeight = FontWeights.Bold });
-            bt.Children.Add(new TextBlock { Text = "Toda a interface permanece no tema Gamer enquanto o desempenho máximo estiver ligado.", Foreground = _pal.TextSecondary, FontSize = 11 });
+            bt.Children.Add(new TextBlock { Text = _theme == AppTheme.Gamer ? "Modo Gamer Ativo — Desempenho Máximo (Tema Vermelho)" : "Modo Gamer Ativo — Desempenho Máximo (Tema Personalizado)", Foreground = _pal.StatusPillFg, FontSize = 13, FontWeight = FontWeights.Bold });
+            bt.Children.Add(new TextBlock { Text = "Você pode alternar livremente entre Escuro, Claro e Gamer sem desativar o desempenho máximo.", Foreground = _pal.TextSecondary, FontSize = 11 });
             bg.Children.Add(bt);
+
+            var btnGroup = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var switchThemeBtn = MakeSecondaryButton(_theme == AppTheme.Gamer ? "Usar Tema Escuro" : "Usar Tema Vermelho",
+                () => SetTheme(_theme == AppTheme.Gamer ? AppTheme.Dark : AppTheme.Gamer), 30, 11.5);
+            btnGroup.Children.Add(switchThemeBtn);
             var off = MakePrimaryButton("check", "Desativar Modo Gamer", () => ToggleGamerExtremeMode(false), capsule: true, height: 30, fontSize: 11.5);
-            Grid.SetColumn(off, 1);
-            bg.Children.Add(off);
+            off.Margin = new Thickness(8, 0, 0, 0);
+            btnGroup.Children.Add(off);
+
+            Grid.SetColumn(btnGroup, 1);
+            bg.Children.Add(btnGroup);
             var bCard = MakeCard(bg, new Thickness(14, 9, 14, 9));
             bCard.BorderBrush = _pal.Accent;
             bCard.Margin = new Thickness(0, 0, 0, 10);
@@ -675,6 +683,9 @@ public partial class MainWindow
         _body.Children.Add(tGrid);
 
         var rows = new StackPanel();
+        rows.Children.Add(MakeSettingRow("gamepad", "Tema Vermelho no Modo Gamer", "Desative para manter o tema Escuro ou Claro mesmo com o Modo Gamer (desempenho máximo) ligado",
+            Gauges.CreateToggleSwitch(_pal, _gamerAutoRedTheme, on => SetGamerAutoRedTheme(on), "Tema Vermelho no Modo Gamer")));
+        rows.Children.Add(new Border { Height = 1, Background = _pal.Divider });
         rows.Children.Add(MakeSettingRow("info", "Guias Visuais", "Mostrar explicações contextuais dentro dos cartões",
             Gauges.CreateToggleSwitch(_pal, _guides, on => { _guides = on; if (_guides) File.Delete(PrefPath("noguides")); else File.WriteAllText(PrefPath("noguides"), "1"); BuildShellAndDraw(); }, "Guias Visuais")));
         rows.Children.Add(new Border { Height = 1, Background = _pal.Divider });
