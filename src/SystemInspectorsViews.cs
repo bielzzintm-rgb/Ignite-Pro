@@ -838,25 +838,10 @@ public partial class MainWindow
             if (!string.IsNullOrWhiteSpace(_lastUpdateCheck.ReleaseNotes))
                 resBox.Children.Add(new TextBlock { Text = _lastUpdateCheck.ReleaseNotes, Foreground = _pal.TextMuted, FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 8), MaxHeight = 70 });
 
-            if (_lastUpdateCheck.UpdateAvailable && !string.IsNullOrEmpty(_lastUpdateCheck.InstallerDownloadUrl))
+            if (_lastUpdateCheck.UpdateAvailable && (_lastUpdateCheck.CanDirectUpdate || !string.IsNullOrEmpty(_lastUpdateCheck.InstallerDownloadUrl)))
             {
                 var actRow = new StackPanel { Orientation = Orientation.Horizontal };
-                actRow.Children.Add(MakePrimaryButton("download", $"Baixar, Verificar SHA-256 e Instalar (v{_lastUpdateCheck.LatestVersion})", async () =>
-                {
-                    if (!AskConfirm($"Baixar e verificar criptograficamente (SHA-256) o pacote '{_lastUpdateCheck.InstallerFileName}'?")) return;
-                    _footerBar.Visibility = Visibility.Visible;
-                    _footerStatus.Text = "Baixando e verificando hash SHA-256…";
-                    _footerProgress.IsIndeterminate = true;
-                    var (ok, path, msg) = await UpdateService.DownloadAndVerifyInstallerAsync(_lastUpdateCheck);
-                    _footerProgress.IsIndeterminate = false;
-                    _footerStatus.Text = msg;
-                    if (!ok) { NotifyWarning(msg, "Ignite Pro • Verificação de Segurança"); return; }
-                    if (AskConfirm(msg + "\n\nFechar o Ignite Pro e executar o instalador atualizado agora?", "Ignite Pro • Instalar Atualização", "Instalar Agora"))
-                    {
-                        Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
-                        Close();
-                    }
-                }, capsule: true, height: 30, fontSize: 11.5));
+                actRow.Children.Add(MakePrimaryButton("download", $"Atualizar Diretamente para v{_lastUpdateCheck.LatestVersion} (Sem Reinstalar)", () => _ = TriggerQuickUpdateDownloadAsync(), capsule: true, height: 32, fontSize: 12));
                 resBox.Children.Add(actRow);
             }
             updSp.Children.Add(new Border { Background = _pal.SubSurfaceBg, BorderBrush = _pal.Border, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(11, 9, 11, 9), Child = resBox });
