@@ -605,7 +605,7 @@ public partial class MainWindow
         var okBtn = MakePrimaryButton("plus", "Criar", () =>
         {
             if (GameProfileManager.AddCategory(tb.Text)) { _selectedGameCategory = tb.Text.Trim(); w.Close(); BuildShellAndDraw(); }
-            else MessageBox.Show(w, "Digite um nome válido e não duplicado.", "Ignite Pro");
+            else IgniteDialog.ShowWarning(w, _pal, "Digite um nome válido e não duplicado.", "Ignite Pro • Categorias");
         }, capsule: true, height: 28, fontSize: 11.5);
         okBtn.Margin = new Thickness(8, 0, 0, 0);
         row.Children.Add(okBtn);
