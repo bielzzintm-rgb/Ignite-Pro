@@ -223,6 +223,25 @@ public static class Engine
         }
     }
 
+    // Launches a SINGLE elevated broker process for an entire approved Debloat batch (ONLY 1 UAC prompt total!)
+    public static Process StartElevatedDebloatBatch(string logPath, IEnumerable<string> ids)
+    {
+        var safeIds = (ids ?? Array.Empty<string>())
+            .Where(id => DebloatEngine.IsValidDebloatId(id) || Apps.ContainsKey(id))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (safeIds.Length == 0) throw new InvalidOperationException("Nenhum item válido selecionado para o lote de Debloat.");
+
+        string joined = string.Join(",", safeIds);
+        string args = $"--apply debloat_batch {QuoteArg(logPath)} {QuoteArg(joined)}";
+        var psi = new ProcessStartInfo(Self, args)
+        {
+            UseShellExecute = true
+        };
+        if (!IsCurrentProcessAdmin()) psi.Verb = "runas";
+        return Process.Start(psi);
+    }
+
     private static string QuoteArg(string s) => "\"" + (s ?? "").Replace("\"", "") + "\"";
 
     public static int Admin(string[] a)
@@ -313,6 +332,16 @@ public static class Engine
             {
                 string restoreVal = a.Length >= 5 ? a[4] : "";
                 return DebloatEngine.ExecuteElevatedTweak(a[2], a[3] == "1", restoreVal) ? 0 : 1;
+            }
+            if (action == "debloat_batch" && a.Length == 4)
+            {
+                string logPath = a[2];
+                string[] ids = (a[3] ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
+                    .Where(id => DebloatEngine.IsValidDebloatId(id) || Apps.ContainsKey(id))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+                if (ids.Length == 0) return 2;
+                return DebloatEngine.ExecuteElevatedBatch(logPath, ids) ? 0 : 1;
             }
         }
         catch { }
