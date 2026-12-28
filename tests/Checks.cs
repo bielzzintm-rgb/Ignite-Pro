@@ -157,9 +157,11 @@ class Checks
             string fakeSetup = Path.Combine(tmpDir, "IgnitePro-7.0-Preview3-Setup-x64.exe");
             File.WriteAllText(fakeSetup, "IGNITE_PRO_VALID_PAYLOAD_V7031");
             string realHash = UpdateService.ComputeFileSha256(fakeSetup);
-            string shaManifest = $"{realHash}  IgnitePro-7.0-Preview3-Setup-x64.exe\n0000000000000000000000000000000000000000000000000000000000000000  other.exe\n";
+            string shaManifest = $"{realHash}  IgnitePro-7.0-Preview3-Setup-x64.exe\n{realHash}  IgnitePro.exe\n";
             Check(string.Equals(UpdateService.ExtractExpectedHash(shaManifest, "IgnitePro-7.0-Preview3-Setup-x64.exe"), realHash, StringComparison.OrdinalIgnoreCase),
-                "D36: Parser de SHA256.txt extrai hash exato do arquivo alvo");
+                "D36: Parser de SHA256.txt extrai hash exato do instalador");
+            Check(string.Equals(UpdateService.ExtractExpectedHash(shaManifest, "IgnitePro.exe"), realHash, StringComparison.OrdinalIgnoreCase),
+                "D36: Parser de SHA256.txt extrai hash exato do binário IgnitePro.exe (atualização direta)");
             Check(UpdateService.VerifySha256File(fakeSetup, realHash),
                 "D36: Verificação criptográfica SHA-256 aprova pacote íntegro");
 
