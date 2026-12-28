@@ -265,7 +265,74 @@ public static class DriverManager
         });
     }
 
-    // Launches official elevated PowerShell WUA Driver Installer (WHQL-signed Microsoft drivers only!)
+    // Launches hidden elevated PowerShell WUA Driver Installer that streams real-time per-driver progress to logPath!
+    public static Process LaunchTrackedWhqlInstallElevated(string progressLogPath)
+    {
+        string psFull = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+        string tempScript = Path.Combine(Path.GetTempPath(), "IgnitePro_WHQL_Tracked_" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".ps1");
+        string escapedLog = (progressLogPath ?? "").Replace("'", "''");
+        string script = $@"
+$ErrorActionPreference = 'SilentlyContinue'
+$log = '{escapedLog}'
+function Write-Prog([string]$line) {{
+    try {{ [System.IO.File]::AppendAllText($log, $line + [Environment]::NewLine, [System.Text.Encoding]::UTF8) }} catch {{}}
+}}
+Write-Prog 'STAGE|SEARCH|Consultando catálogo oficial Microsoft WHQL...'
+try {{
+    $session = New-Object -ComObject Microsoft.Update.Session
+    $searcher = $session.CreateUpdateSearcher()
+    $res = $searcher.Search(""IsInstalled=0 and Type='Driver' and IsHidden=0"")
+    $total = $res.Updates.Count
+    if ($total -eq 0) {{
+        Write-Prog 'FINISH|OK|Nenhum driver pendente encontrado no catálogo oficial.'
+        exit 0
+    }}
+    $okCount = 0
+    $reboot = $false
+    for ($i = 0; $i -lt $total; $i++) {{
+        $u = $res.Updates.Item($i)
+        $idx = $i + 1
+        $title = ($u.Title -replace '\|', ' - ')
+        $single = New-Object -ComObject Microsoft.Update.UpdateColl
+        [void]$single.Add($u)
+
+        Write-Prog ""ITEM|$idx|$total|DOWNLOAD|$title|Baixando...""
+        $dl = $session.CreateUpdateDownloader()
+        $dl.Updates = $single
+        $dlRes = $dl.Download()
+
+        Write-Prog ""ITEM|$idx|$total|INSTALL|$title|Instalando agora...""
+        $inst = $session.CreateUpdateInstaller()
+        $inst.Updates = $single
+        $instRes = $inst.Install()
+        if ($instRes.RebootRequired) {{ $reboot = $true }}
+
+        if ($instRes.ResultCode -eq 2 -or $instRes.ResultCode -eq 3) {{
+            $okCount++
+            Write-Prog ""ITEM|$idx|$total|DONE|$title|Instalado com sucesso""
+        }} else {{
+            Write-Prog ""ITEM|$idx|$total|FAIL|$title|Código $($instRes.ResultCode)""
+        }}
+    }}
+    $rbText = if ($reboot) {{ ' (reinício recomendado)' }} else {{ '' }}
+    Write-Prog ""FINISH|OK|$okCount de $total driver(s) instalado(s) com sucesso$rbText.""
+}} catch {{
+    Write-Prog ""FINISH|ERR|Erro durante a instalação: $($_.Exception.Message)""
+}}
+Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
+";
+        File.WriteAllText(tempScript, script, new UTF8Encoding(true));
+        return Process.Start(new ProcessStartInfo
+        {
+            FileName = psFull,
+            Arguments = $"-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"{tempScript}\"",
+            UseShellExecute = true,
+            WindowStyle = ProcessWindowStyle.Hidden,
+            Verb = "runas"
+        });
+    }
+
+    // Legacy interactive fallback (kept for compatibility)
     public static void LaunchOfficialWhqlDriverInstallElevated()
     {
         string psFull = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
