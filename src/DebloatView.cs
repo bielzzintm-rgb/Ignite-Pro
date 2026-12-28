@@ -41,8 +41,8 @@ public partial class MainWindow
 
         _body.Children.Add(MakePageHeader(
             "Ignite Pro / Sistema & Apps / Debloat",
-            "Debloat Completo do Windows",
-            "Remove apps bloatware da Microsoft, desativa telemetria/serviços ociosos, consolida processos svchost e reduz latência — inspirado em Win11Debloat, WinUtil e nos seus scripts.",
+            "Debloat",
+            "Remove OneDrive, Copilot/IA, LinkedIn, Adobe Express/Experience, Teams, Widgets, apps recomendados, telemetria e serviços ociosos em um único lote (apenas 1 UAC).",
             MakePrimaryButton("debloat", "Deblotar Agora", runDebloatNow, capsule: true, height: 38, fontSize: 13)));
 
         // Hero Action Card: 1-Click "Deblotar Agora" + Restore Point + History
@@ -73,7 +73,7 @@ public partial class MainWindow
 
         heroLeft.Children.Add(new TextBlock
         {
-            Text = "Clique em \"Deblotar Agora\" para abrir o Assistente Interativo (você pode aprovar item por item ou marcar Autoaprovação para aplicar tudo de uma vez). Microsoft Store, Defender, Update e WebView2 permanecem 100% protegidos.",
+            Text = "Você revisa e aprova tudo dentro do Ignite Pro (zero janelas repetidas de UAC). Ao final, tudo é aplicado em 1 único lote elevado — Store, Defender, Update e WebView2 permanecem protegidos.",
             Foreground = _pal.TextMuted,
             FontSize = 11.5,
             TextWrapping = TextWrapping.Wrap,
@@ -108,18 +108,28 @@ public partial class MainWindow
         heroCard.Margin = new Thickness(0, 0, 0, 10);
         _body.Children.Add(heroCard);
 
-        // Category Filter Bar + Quick Select Buttons
+        // Category Filter Bar + Quick Select Buttons (compact labels so all 6 fit on 1 row)
         var bar = new Grid { Margin = new Thickness(0, 0, 0, 10) };
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var catPills = new WrapPanel { Orientation = Orientation.Horizontal };
-        foreach (var cat in new[] { "Todos", "Serviços & Processos", "Telemetria & Privacidade", "Jogos & Interface", "Apps Bloatware" })
+        var catPills = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var cats = new[]
         {
-            string c = cat;
-            UIElement b = _debloatActiveCat == c
-                ? MakePrimaryButton(null, c, () => { _debloatActiveCat = c; BuildShellAndDraw(); }, capsule: true, height: 27, fontSize: 11)
-                : MakeSecondaryButton(c, () => { _debloatActiveCat = c; BuildShellAndDraw(); }, 27, 11);
+            Tuple.Create("Todos", "Todos"),
+            Tuple.Create("Remoção Profunda", "Profundo"),
+            Tuple.Create("Serviços & Processos", "Serviços"),
+            Tuple.Create("Telemetria & Privacidade", "Telemetria"),
+            Tuple.Create("Jogos & Interface", "Jogos"),
+            Tuple.Create("Apps Bloatware", "Apps")
+        };
+        foreach (var cat in cats)
+        {
+            string catKey = cat.Item1;
+            string catLabel = cat.Item2;
+            UIElement b = _debloatActiveCat == catKey
+                ? MakePrimaryButton(null, catLabel, () => { _debloatActiveCat = catKey; BuildShellAndDraw(); }, capsule: true, height: 27, fontSize: 11)
+                : MakeSecondaryButton(catLabel, () => { _debloatActiveCat = catKey; BuildShellAndDraw(); }, 27, 11);
             var wrap = new Border { Margin = new Thickness(0, 0, 5, 0), Child = b };
             catPills.Children.Add(wrap);
         }
