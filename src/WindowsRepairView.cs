@@ -385,7 +385,7 @@ public partial class MainWindow
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, "Não foi possível iniciar " + action.CommandPreview + ":\n" + ex.Message, "Ignite Pro • Reparo do Windows", MessageBoxButton.OK, MessageBoxImage.Warning);
+                NotifyWarning("Não foi possível iniciar " + action.CommandPreview + ":\n" + ex.Message, "Ignite Pro • Reparo do Windows");
             }
             return;
         }
@@ -432,7 +432,7 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, "Não foi possível executar o comando de reparo:\n" + ex.Message, "Ignite Pro • Reparo do Windows", MessageBoxButton.OK, MessageBoxImage.Warning);
+            NotifyWarning("Não foi possível executar o comando de reparo:\n" + ex.Message, "Ignite Pro • Reparo do Windows");
         }
     }
 
