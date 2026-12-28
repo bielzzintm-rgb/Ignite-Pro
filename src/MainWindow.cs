@@ -20,10 +20,10 @@ using Forms = System.Windows.Forms;
 using static Engine;
 using static Rules;
 
-[assembly: System.Reflection.AssemblyVersion("7.0.5.0")]
-[assembly: System.Reflection.AssemblyFileVersion("7.0.5.0")]
+[assembly: System.Reflection.AssemblyVersion("7.0.5.1")]
+[assembly: System.Reflection.AssemblyFileVersion("7.0.5.1")]
 [assembly: System.Reflection.AssemblyProduct("Ignite Pro")]
-[assembly: System.Reflection.AssemblyTitle("Ignite Pro 7.0 (v7.0.5.0)")]
+[assembly: System.Reflection.AssemblyTitle("Ignite Pro 7.0 (v7.0.5.1)")]
 
 public enum AppPage
 {
@@ -1410,6 +1410,15 @@ public partial class MainWindow : Window
         await Task.Delay(250);
         SaveVisualPngOf(demoDlg, Path.Combine(outDir, "31-Popup-Nativo-Tematico.png"));
         demoDlg.Close();
+
+        // Capture Add Startup App Modal
+        var addStartDlg = new AddStartupAppDialog(this, _pal);
+        addStartDlg.Show();
+        addStartDlg.UpdateLayout();
+        await Task.Delay(900);
+        addStartDlg.UpdateLayout();
+        SaveVisualPngOf(addStartDlg, Path.Combine(outDir, "32-Adicionar-App-Inicializacao.png"));
+        addStartDlg.Close();
         _settingsTab = 0;
     }
 
