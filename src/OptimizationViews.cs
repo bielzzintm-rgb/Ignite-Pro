@@ -183,24 +183,50 @@ public partial class MainWindow
     }
 
     // =========================================================================
-    // 4. MEMORY CLEANER — LAYOUT: SEGMENTED ALLOCATION VISUALIZER + RANKED BARS
+    // 4. MEMORY CLEANER — REAL STANDBY + WORKING SET CLEANER (NtSetSystemInformation)
     // =========================================================================
+    private string _lastMemoryCleanSummary = "";
+
     private async void BuildMemoryCleanerPage()
     {
         int gen = _generation;
+
+        Action runDeepMemoryClean = () =>
+        {
+            if (!AskConfirm(
+                "Executar Limpeza Completa de Memória RAM agora?\n\n" +
+                "• Limpa o Standby Cache (memória em espera), Modified Page List, Cache de Arquivos do Sistema e Working Sets ociosos.\n" +
+                "• Utiliza exclusivamente a API nativa NtSetSystemInformation (mesmo método do ISLC / RAMMap / Mem Reduct, sem driver de kernel).\n" +
+                "• O Windows solicitará autorização UAC para habilitar SeProfileSingleProcessPrivilege.",
+                "Ignite Pro • Limpar Memória RAM", "Limpar Memória Agora")) return;
+
+            RunSingleTask("Limpeza Profunda de Memória (Standby + Working Sets)", () =>
+            {
+                var res = MemoryCleanerEngine.RunFullCleanWithReport("full");
+                _lastMemoryCleanSummary = res.Summary;
+                return new StepOutcome { Status = StepStatus.Applied, Message = $"Standby liberado: {res.StandbyFreedMb / 1024.0:F2} GB • RAM Disponível: {res.AfterAvailableMb / 1024.0:F2} GB." };
+            });
+        };
+
+        var headerBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var wsBtn = MakeSecondaryButton("Otimizar Working Set", () =>
+        {
+            if (AskConfirm("Solicitar redução rápida do Working Set de aplicativos ociosos da sua sessão (sem UAC)?", "Ignite Pro • Otimizar Working Set", "Otimizar"))
+            {
+                var (cnt, mb) = ProcessManager.TrimIdleUserWorkingSets(new HashSet<int> { Process.GetCurrentProcess().Id });
+                NotifySuccess($"Otimização concluída!\n\n• {cnt} aplicativo(s) ajustados\n• ~{mb:F1} MB de Working Set reduzidos.", "Ignite Pro • Working Set");
+                BuildShellAndDraw();
+            }
+        }, 38, 12, iconKey: "pulse");
+        wsBtn.Margin = new Thickness(0, 0, 8, 0);
+        headerBtns.Children.Add(wsBtn);
+        headerBtns.Children.Add(MakePrimaryButton("broom", "Limpar Memória", runDeepMemoryClean, capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13));
+
         _body.Children.Add(MakePageHeader(
             "Ignite Pro / Otimização / Memory Cleaner",
-            "Memória RAM & Pressão",
-            "Distribuição proporcional de memória em uso, Standby Cache e disponibilidade, sem purgas destrutivas.",
-            MakePrimaryButton("broom", "Otimizar Working Set", () =>
-            {
-                if (AskConfirm("Solicitar redução segura do Working Set de aplicativos ociosos da sua sessão?\nO cache do sistema e o arquivo de paginação permanecem intactos."))
-                {
-                    var (cnt, mb) = ProcessManager.TrimIdleUserWorkingSets(new HashSet<int> { Process.GetCurrentProcess().Id });
-                    Notify($"Concluído: {cnt} app(s) ajustados (~{mb:F1} MB de working set reduzido).");
-                    BuildShellAndDraw();
-                }
-            }, capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13)));
+            "Memory Cleaner & RAM",
+            "Limpeza real de Standby Cache, Modified List e Working Sets via API nativa do Windows — libere gigabytes presos em espera.",
+            headerBtns));
 
         // Hero Segmented Memory Composition Card
         double total = Math.Max(0.1, _snap.RamTotalGb);
@@ -212,8 +238,8 @@ public partial class MainWindow
         var heroTop = new Grid { Margin = new Thickness(0, 0, 0, 10) };
         heroTop.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         heroTop.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        heroTop.Children.Add(new TextBlock { Text = $"Alocação em Tempo Real — {used:F1} GB usados de {total:F0} GB ({Percent(_snap.RamUsagePercent)})", Foreground = _pal.TextPrimary, FontSize = 15, FontWeight = FontWeights.Bold });
-        var pressBadge = MakeBadge($"Paginação: {(double.IsNaN(_snap.MemoryPagesPerSec) ? "N/D" : _snap.MemoryPagesPerSec.ToString("0") + " pág/s")}", accentStyle: _snap.RamUsagePercent > 80);
+        heroTop.Children.Add(new TextBlock { Text = $"Alocação em Tempo Real — {used:F1} GB ativos de {total:F0} GB ({Percent(_snap.RamUsagePercent)})", Foreground = _pal.TextPrimary, FontSize = 15, FontWeight = FontWeights.Bold });
+        var pressBadge = MakeBadge($"Standby em espera: {standby:F1} GB • {(double.IsNaN(_snap.MemoryPagesPerSec) ? "—" : _snap.MemoryPagesPerSec.ToString("0") + " pág/s")}", accentStyle: standby > 3.0 || _snap.RamUsagePercent > 80);
         Grid.SetColumn(pressBadge, 1);
         heroTop.Children.Add(pressBadge);
         heroSp.Children.Add(heroTop);
@@ -231,12 +257,38 @@ public partial class MainWindow
         segBar.Children.Add(segUsed); segBar.Children.Add(segStandby); segBar.Children.Add(segFree);
         heroSp.Children.Add(segBar);
 
-        // Legend row
-        var legend = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
+        // Legend + Quick Cleaner Modes Row
+        var legend = new WrapPanel { Margin = new Thickness(0, 10, 0, 10) };
         legend.Children.Add(MakeLegendDot(_pal.Accent, $"Em Uso Ativo: {used:F1} GB"));
-        legend.Children.Add(MakeLegendDot(_pal.Violet, $"Standby Cache: {standby:F1} GB (reaproveitado pelo Windows)"));
+        legend.Children.Add(MakeLegendDot(_pal.Violet, $"Standby Cache: {standby:F1} GB"));
         legend.Children.Add(MakeLegendDot(_pal.TrackBg, $"Livre Imediato: {free:F1} GB"));
         heroSp.Children.Add(legend);
+
+        var modeGrid = new Grid();
+        for (int i = 0; i < 3; i++) modeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var m1 = MakeMemoryActionTile("Limpar Memória Completa", "Standby + Modified + Working Sets + Cache", "broom", true, runDeepMemoryClean);
+        var m2 = MakeMemoryActionTile("Purgar Apenas Standby Cache", "Estilo ISLC • Elimina stuttering em jogos", "ram", false, () =>
+        {
+            if (!AskConfirm("Purgar a Standby List (memória em espera) via NtSetSystemInformation?\n\nO Windows solicitará autorização UAC.", "Ignite Pro • Purgar Standby List", "Purgar Standby")) return;
+            RunSingleTask("Purgar Standby List", () =>
+            {
+                var res = MemoryCleanerEngine.RunFullCleanWithReport("standby");
+                _lastMemoryCleanSummary = res.Summary;
+                return new StepOutcome { Status = StepStatus.Applied, Message = $"Standby liberado: {res.StandbyFreedMb / 1024.0:F2} GB." };
+            });
+        });
+        var m3 = MakeMemoryActionTile("Otimizar Working Set", "Rápido, sem UAC • Reduz RAM de apps ociosos", "pulse", false, () =>
+        {
+            var (cnt, mb) = ProcessManager.TrimIdleUserWorkingSets(new HashSet<int> { Process.GetCurrentProcess().Id });
+            NotifySuccess($"Working Set reduzido em {cnt} app(s) (~{mb:F1} MB).", "Ignite Pro • Working Set");
+            BuildShellAndDraw();
+        });
+        m1.Margin = new Thickness(0, 0, 6, 0); Grid.SetColumn(m1, 0);
+        m2.Margin = new Thickness(3, 0, 3, 0); Grid.SetColumn(m2, 1);
+        m3.Margin = new Thickness(6, 0, 0, 0); Grid.SetColumn(m3, 2);
+        modeGrid.Children.Add(m1); modeGrid.Children.Add(m2); modeGrid.Children.Add(m3);
+        heroSp.Children.Add(modeGrid);
 
         var heroCard = MakeCard(heroSp, new Thickness(16, 14, 16, 14));
         heroCard.Margin = new Thickness(0, 0, 0, 12);
@@ -315,6 +367,48 @@ public partial class MainWindow
         sp.Children.Add(new Border { Width = 10, Height = 10, CornerRadius = new CornerRadius(5), Background = color, Margin = new Thickness(0, 0, 6, 0) });
         sp.Children.Add(new TextBlock { Text = text, Foreground = _pal.TextSecondary, FontSize = 11.5 });
         return sp;
+    }
+
+    private Border MakeMemoryActionTile(string title, string sub, string iconKey, bool highlight, Action onClick)
+    {
+        var g = new Grid();
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var icoWrap = new Border
+        {
+            Width = 30,
+            Height = 30,
+            CornerRadius = new CornerRadius(8),
+            Background = highlight ? _pal.NavActiveBg : _pal.CardBg,
+            BorderBrush = highlight ? _pal.Accent : _pal.Border,
+            BorderThickness = new Thickness(1),
+            Margin = new Thickness(0, 0, 9, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = VectorIcons.Create(iconKey, _pal.Accent, 15)
+        };
+        g.Children.Add(icoWrap);
+
+        var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        sp.Children.Add(new TextBlock { Text = title, Foreground = _pal.TextPrimary, FontSize = 12, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis });
+        sp.Children.Add(new TextBlock { Text = sub, Foreground = _pal.TextMuted, FontSize = 10.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1, 0, 0) });
+        Grid.SetColumn(sp, 1);
+        g.Children.Add(sp);
+
+        var tile = new Border
+        {
+            Background = _pal.SubSurfaceBg,
+            BorderBrush = highlight ? _pal.Accent : _pal.Border,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(9),
+            Padding = new Thickness(10, 8, 10, 8),
+            Cursor = System.Windows.Input.Cursors.Hand,
+            Child = g
+        };
+        tile.MouseEnter += (s, e) => tile.BorderBrush = _pal.Accent;
+        tile.MouseLeave += (s, e) => tile.BorderBrush = highlight ? _pal.Accent : _pal.Border;
+        tile.MouseLeftButtonUp += (s, e) => { if (!_busy) onClick(); };
+        return tile;
     }
 
     // =========================================================================
