@@ -68,21 +68,7 @@
     if (e.key === "Escape") closeLightbox();
   });
 
-  // 3. Copy SHA-256 button
-  const copyBtn = document.getElementById("copy-sha-btn");
-  const shaEl = document.getElementById("live-sha");
-  if (copyBtn && shaEl) {
-    copyBtn.addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(shaEl.textContent.trim());
-        const prev = copyBtn.textContent;
-        copyBtn.textContent = "Copiado!";
-        setTimeout(() => { copyBtn.textContent = prev; }, 1800);
-      } catch (_) {}
-    });
-  }
-
-  // 4. Auto-sync latest official single-file .exe Release metadata & SHA-256!
+  // 3. Auto-sync latest official single-file .exe Release metadata!
   async function syncLatestRelease() {
     try {
       const resp = await fetch(RELEASE_API, { headers: { Accept: "application/vnd.github+json" } });
@@ -92,7 +78,6 @@
       const assets = Array.isArray(data.assets) ? data.assets : [];
 
       const setupAsset = assets.find((a) => a.name && a.name.toLowerCase().endsWith(".exe") && a.name.toLowerCase().includes("setup"));
-      const shaAsset = assets.find((a) => a.name && a.name.toUpperCase() === "SHA256.TXT");
 
       const versionPill = document.getElementById("live-version-pill");
       if (versionPill) versionPill.textContent = `Versão ${tag} • Windows 10 & 11 (x64) • 100% Gratuito`;
@@ -109,11 +94,6 @@
           const kb = Math.round(setupAsset.size / 1024);
           szEl.textContent = kb >= 1024 ? `${(kb / 1024).toFixed(2)} MB` : `~${kb} KB`;
         }
-      }
-
-      if (setupAsset && setupAsset.digest && shaEl) {
-        const m = String(setupAsset.digest).match(/^sha256:([a-fA-F0-9]{64})$/i);
-        if (m) shaEl.textContent = m[1].toUpperCase();
       }
     } catch (_) {
       // Fallback values already pre-populated cleanly for v7.0.3.6!
