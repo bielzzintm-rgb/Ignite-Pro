@@ -20,8 +20,11 @@ public class UpdateCheckResult
     public string ReleasePageUrl { get; set; } = "";
     public string InstallerFileName { get; set; } = "";
     public string InstallerDownloadUrl { get; set; } = "";
+    public string AppBinaryFileName { get; set; } = "";
+    public string AppBinaryDownloadUrl { get; set; } = "";
     public string ChecksumDownloadUrl { get; set; } = "";
     public string StatusMessage { get; set; } = "";
+    public bool CanDirectUpdate => !string.IsNullOrEmpty(AppBinaryDownloadUrl) && !string.IsNullOrEmpty(ChecksumDownloadUrl);
 }
 
 public static class UpdateService
@@ -196,7 +199,12 @@ public static class UpdateService
                 foreach (var u in urls)
                 {
                     string fname = Path.GetFileName(new Uri(u).AbsolutePath);
-                    if (fname.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && fname.IndexOf("Setup", StringComparison.OrdinalIgnoreCase) >= 0)
+                    if (fname.Equals("IgnitePro.exe", StringComparison.OrdinalIgnoreCase))
+                    {
+                        result.AppBinaryFileName = fname;
+                        result.AppBinaryDownloadUrl = u;
+                    }
+                    else if (fname.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && fname.IndexOf("Setup", StringComparison.OrdinalIgnoreCase) >= 0)
                     {
                         result.InstallerFileName = fname;
                         result.InstallerDownloadUrl = u;
@@ -271,7 +279,7 @@ public static class UpdateService
                         return (false, null, "ALERTA DE SEGURANÇA (D36): O hash SHA-256 do instalador baixado NÃO confere com o publicado. O arquivo foi descartado e sua instalação permanece intacta.");
                     }
 
-                    return (true, destPath, $"Pacote '{safeName}' verificado com sucesso (SHA-256: {expectedHash.Substring(0, 16)}…). Pronto para instalar!");
+                    return (true, destPath, $"Pacote '{safeName}' verificado com sucesso (SHA-256: {expectedHash.Substring(0, 16)}…). Pronto para atualizar!");
                 }
             }
         }
@@ -280,6 +288,152 @@ public static class UpdateService
             try { if (File.Exists(destPath)) File.Delete(destPath); } catch { }
             return (false, null, "Erro durante o download/verificação segura: " + ex.Message);
         }
+    }
+
+    /// <summary>
+    /// Downloads ONLY the updated IgnitePro.exe binary (not the full installer) and verifies its SHA-256 against SHA256.txt.
+    /// Used for fast, direct in-place updates without reopening any installation wizard!
+    /// </summary>
+    public static async Task<(bool ok, string localExePath, string message)> DownloadAndVerifyAppBinaryAsync(UpdateCheckResult info)
+    {
+        if (info == null || !IsTrustedUpdateUrl(info.AppBinaryDownloadUrl))
+            return (false, null, "URL do binário IgnitePro.exe ausente ou fora da allowlist confiável.");
+
+        if (!IsTrustedUpdateUrl(info.ChecksumDownloadUrl))
+            return (false, null, "Arquivo SHA256.txt obrigatório ausente na Release. Atualização bloqueada por segurança (D36).");
+
+        string safeName = Path.GetFileName(info.AppBinaryFileName ?? "IgnitePro.exe");
+        if (!string.Equals(safeName, "IgnitePro.exe", StringComparison.OrdinalIgnoreCase))
+            return (false, null, "Nome de binário de atualização inválido.");
+
+        string stageDir = Path.Combine(Path.GetTempPath(), "IgniteProUpdate_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+        Directory.CreateDirectory(stageDir);
+        string destPath = Path.Combine(stageDir, safeName);
+
+        try
+        {
+            using (var client = CreateClient())
+            {
+                using (var hashResp = await client.GetAsync(info.ChecksumDownloadUrl))
+                {
+                    if (!hashResp.IsSuccessStatusCode || !IsTrustedUpdateUrl(hashResp.RequestMessage.RequestUri.ToString()))
+                        return (false, null, "Falha ou redirecionamento não confiável ao baixar SHA256.txt.");
+                    string shaText = await hashResp.Content.ReadAsStringAsync();
+                    string expectedHash = ExtractExpectedHash(shaText, safeName);
+                    if (string.IsNullOrEmpty(expectedHash))
+                        return (false, null, $"Hash SHA-256 para '{safeName}' não encontrado em SHA256.txt. Pacote rejeitado.");
+
+                    using (var exeResp = await client.GetAsync(info.AppBinaryDownloadUrl, HttpCompletionOption.ResponseHeadersRead))
+                    {
+                        if (!exeResp.IsSuccessStatusCode || !IsTrustedUpdateUrl(exeResp.RequestMessage.RequestUri.ToString()))
+                            return (false, null, "Falha ou redirecionamento não confiável ao baixar IgnitePro.exe.");
+
+                        using (var netStream = await exeResp.Content.ReadAsStreamAsync())
+                        using (var fs = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                        {
+                            await netStream.CopyToAsync(fs);
+                        }
+                    }
+
+                    if (!VerifySha256File(destPath, expectedHash))
+                    {
+                        try { File.Delete(destPath); } catch { }
+                        return (false, null, "ALERTA DE SEGURANÇA (D36): O hash SHA-256 do IgnitePro.exe baixado NÃO confere com o publicado. A atualização foi cancelada.");
+                    }
+
+                    return (true, destPath, $"Atualização v{info.LatestVersion} verificada (SHA-256 OK). Aplicando arquivos e reiniciando…");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            try { if (File.Exists(destPath)) File.Delete(destPath); } catch { }
+            return (false, null, "Erro durante o download/verificação segura: " + ex.Message);
+        }
+    }
+
+    private static bool IsDirectoryWritableWithoutElevation(string dir)
+    {
+        try
+        {
+            string probe = Path.Combine(dir, ".ignite_write_probe_" + Guid.NewGuid().ToString("N").Substring(0, 6));
+            File.WriteAllText(probe, "1");
+            File.Delete(probe);
+            return true;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>
+    /// Replaces ONLY the existing IgnitePro.exe in-place (preserving install folder, shortcuts, settings, profiles, and history),
+    /// updates Windows Add/Remove Programs DisplayVersion, cleans up temp files, and automatically relaunches Ignite Pro!
+    /// Never opens an installation wizard!
+    /// </summary>
+    public static void LaunchInPlaceUpdateAndRestart(string verifiedNewExePath, string targetRunningExePath, string newVersion, int currentPid)
+    {
+        if (string.IsNullOrWhiteSpace(verifiedNewExePath) || !File.Exists(verifiedNewExePath))
+            throw new FileNotFoundException("Arquivo de atualização verificado não encontrado.");
+        if (string.IsNullOrWhiteSpace(targetRunningExePath))
+            throw new ArgumentException("Caminho de destino inválido.");
+
+        string stageDir = Path.GetDirectoryName(verifiedNewExePath);
+        string installDir = Path.GetDirectoryName(targetRunningExePath);
+        bool needsElevation = !IsDirectoryWritableWithoutElevation(installDir);
+        string safeVer = Regex.Replace(newVersion ?? "", @"[^0-9.]", "");
+
+        string scriptPath = Path.Combine(stageDir, "apply_update.ps1");
+        string ps1 = $@"
+$ErrorActionPreference = 'SilentlyContinue'
+$pidToWait = {currentPid}
+$newExe = '{verifiedNewExePath.Replace("'", "''")}'
+$targetExe = '{targetRunningExePath.Replace("'", "''")}'
+$stageDir = '{stageDir.Replace("'", "''")}'
+$newVer = '{safeVer}'
+
+for ($i = 0; $i -lt 40; $i++) {{
+    if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) {{ break }}
+    Start-Sleep -Milliseconds 250
+}}
+
+$copied = $false
+for ($try = 0; $try -lt 16; $try++) {{
+    try {{
+        Copy-Item -LiteralPath $newExe -Destination $targetExe -Force -ErrorAction Stop
+        $copied = $true
+        break
+    }} catch {{
+        Start-Sleep -Milliseconds 300
+    }}
+}}
+
+if ($copied -and -not [string]::IsNullOrWhiteSpace($newVer)) {{
+    try {{
+        $unKey = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\IgnitePro7'
+        if (Test-Path $unKey) {{
+            Set-ItemProperty -Path $unKey -Name 'DisplayVersion' -Value $newVer -ErrorAction SilentlyContinue
+        }}
+    }} catch {{}}
+}}
+
+if (Test-Path $targetExe) {{
+    Start-Process -FilePath ""$env:WINDIR\explorer.exe"" -ArgumentList ""`""$targetExe`""""
+}}
+
+Start-Sleep -Milliseconds 500
+Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+";
+        File.WriteAllText(scriptPath, ps1, new System.Text.UTF8Encoding(true));
+
+        string psFull = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+        var psi = new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = psFull,
+            Arguments = $"-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"{scriptPath}\"",
+            UseShellExecute = true,
+            WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden
+        };
+        if (needsElevation) psi.Verb = "runas";
+        System.Diagnostics.Process.Start(psi);
     }
 
     private static string ExtractJsonString(string json, string key)
