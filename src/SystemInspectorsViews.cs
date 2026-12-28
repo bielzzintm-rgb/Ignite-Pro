@@ -397,12 +397,16 @@ public partial class MainWindow
     }
 
     // =========================================================================
-    // 9. INICIALIZAÇÃO — DUAL-SCOPE SPLIT + ADICIONAR APP NA INICIALIZAÇÃO
+    // 9. INICIALIZAÇÃO — SEGUNDO PLANO (PRÉ-ABERTO) vs JANELA ABERTA + ADICIONAR APP
     // =========================================================================
+    private string _startupTab = "Todos";
+
     private void BuildStartupManagerPage()
     {
         var entries = Engine.GetStartupEntries();
-        bool igniteOn = Engine.ReadState("start") == "1";
+        string igniteState = Engine.ReadState("start"); // "0" = off, "1" = Segundo Plano (--tray), "2" = Janela Aberta
+        bool igniteOn = igniteState == "1" || igniteState == "2";
+        bool igniteBg = igniteState != "2";
 
         Action openAddStartupApp = () =>
         {
@@ -410,8 +414,9 @@ public partial class MainWindow
             dlg.ShowDialog();
             if (dlg.Confirmed && !string.IsNullOrWhiteSpace(dlg.SelectedEntryName) && !string.IsNullOrWhiteSpace(dlg.SelectedCommandLine))
             {
-                RunSingleTask("Adicionar na inicialização • " + dlg.SelectedEntryName,
-                    () => Engine.Change("startup_hkcu:" + dlg.SelectedEntryName, dlg.SelectedCommandLine, "Inicialização • Adicionar " + dlg.SelectedEntryName));
+                string modeTag = dlg.StartInBackground ? "Segundo Plano" : "Janela Aberta";
+                RunSingleTask($"Adicionar na inicialização ({modeTag}) • " + dlg.SelectedEntryName,
+                    () => Engine.Change("startup_hkcu:" + dlg.SelectedEntryName, dlg.SelectedCommandLine, $"Inicialização • {dlg.SelectedEntryName} ({modeTag})"));
             }
         };
 
@@ -424,80 +429,210 @@ public partial class MainWindow
         _body.Children.Add(MakePageHeader(
             "Ignite Pro / Sistema & Apps / Inicialização",
             "Gerenciador de Inicialização",
-            "Adicione novos apps para iniciar junto com o Windows em 1 clique ou desative entradas da sua conta (HKCU) com reversão garantida.",
+            "Escolha quais apps iniciam pré-abertos em Segundo Plano (sem abrir tela) ou com a Janela Aberta já na primeira tela.",
             hdrBtns));
 
-        // Hero Ignite Tray Card
+        // Hero Ignite Pro Startup Card (On/Off + Segundo Plano vs Janela Aberta)
         var heroGrid = new Grid();
         heroGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         heroGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var hl = new StackPanel();
-        hl.Children.Add(new TextBlock { Text = "Ignite Pro na Bandeja ao Iniciar", Foreground = _pal.TextPrimary, FontSize = 14.5, FontWeight = FontWeights.Bold });
-        hl.Children.Add(new TextBlock { Text = "Inicia minimizado em segundo plano sem consumir CPU de renderização (coleta pausada enquanto oculto).", Foreground = _pal.TextMuted, FontSize = 11.5, Margin = new Thickness(0, 2, 0, 0) });
+        var hlTop = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        hlTop.Children.Add(new TextBlock { Text = "Ignite Pro ao Iniciar o Windows", Foreground = _pal.TextPrimary, FontSize = 14.5, FontWeight = FontWeights.Bold });
+        var igniteStatusBadge = MakeBadge(
+            !igniteOn ? "Desativado" : (igniteBg ? "Segundo Plano (Bandeja)" : "Janela Aberta (1ª Aba)"),
+            accentStyle: igniteOn);
+        igniteStatusBadge.Margin = new Thickness(10, 0, 0, 0);
+        hlTop.Children.Add(igniteStatusBadge);
+        hl.Children.Add(hlTop);
+        hl.Children.Add(new TextBlock
+        {
+            Text = igniteBg
+                ? "Modo Segundo Plano: fica pré-aberto na bandeja sem abrir janela na tela e sem consumir CPU de renderização."
+                : "Modo Janela Aberta: abre o Ignite Pro diretamente na primeira aba assim que o Windows iniciar.",
+            Foreground = _pal.TextMuted,
+            FontSize = 11.5,
+            Margin = new Thickness(0, 3, 12, 0)
+        });
         heroGrid.Children.Add(hl);
-        var sw = Gauges.CreateToggleSwitch(_pal, igniteOn, on =>
-            RunSingleTask("Inicialização do Ignite Pro", () => Engine.Change("start", on ? "1" : "0", "Inicialização automática do Ignite Pro")),
-            "Iniciar Ignite Pro com o Windows");
-        Grid.SetColumn(sw, 1);
-        heroGrid.Children.Add(sw);
-        var heroCard = MakeCard(heroGrid, new Thickness(15, 12, 15, 12));
-        heroCard.Margin = new Thickness(0, 0, 0, 12);
-        _body.Children.Add(heroCard);
 
-        // 2-Column Split: HKCU (User) vs HKLM (Machine)
-        var split = new Grid();
-        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var heroRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var igModeBgBtn = (igniteOn && igniteBg)
+            ? MakePrimaryButton(null, "Segundo Plano", () => { }, capsule: true, height: 27, fontSize: 11)
+            : MakeSecondaryButton("Segundo Plano", () =>
+                RunSingleTask("Ignite Pro • Segundo Plano", () => Engine.Change("start", "1", "Ignite Pro na inicialização (Segundo Plano)")), 27, 11);
+        var igModeVisBtn = (igniteOn && !igniteBg)
+            ? MakePrimaryButton(null, "Janela Aberta", () => { }, capsule: true, height: 27, fontSize: 11)
+            : MakeSecondaryButton("Janela Aberta", () =>
+                RunSingleTask("Ignite Pro • Janela Aberta", () => Engine.Change("start", "2", "Ignite Pro na inicialização (Janela Aberta)")), 27, 11);
+        igModeVisBtn.Margin = new Thickness(5, 0, 12, 0);
+        heroRight.Children.Add(igModeBgBtn);
+        heroRight.Children.Add(igModeVisBtn);
+
+        var sw = Gauges.CreateToggleSwitch(_pal, igniteOn, on =>
+            RunSingleTask("Inicialização do Ignite Pro", () => Engine.Change("start", on ? (igniteBg ? "1" : "2") : "0", "Inicialização automática do Ignite Pro")),
+            "Iniciar Ignite Pro com o Windows");
+        heroRight.Children.Add(sw);
+        Grid.SetColumn(heroRight, 1);
+        heroGrid.Children.Add(heroRight);
+
+        var heroCard = MakeCard(heroGrid, new Thickness(15, 12, 15, 12));
+        heroCard.Margin = new Thickness(0, 0, 0, 10);
+        _body.Children.Add(heroCard);
 
         var hkcuItems = entries.Where(e => e.Scope.Contains("HKCU") && !e.Name.Equals("IgnitePro", StringComparison.OrdinalIgnoreCase)).ToList();
         var hklmItems = entries.Where(e => e.Scope.Contains("HKLM")).ToList();
+        int bgCount = hkcuItems.Count(e => e.StartsInBackground);
+        int visCount = hkcuItems.Count(e => !e.StartsInBackground);
 
-        var leftSp = new StackPanel();
-        leftSp.Children.Add(new TextBlock { Text = $"Minha Conta — HKCU ({hkcuItems.Count} itens)", Foreground = _pal.TextPrimary, FontSize = 13.5, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 8) });
-        if (hkcuItems.Count == 0) leftSp.Children.Add(new TextBlock { Text = "Nenhuma outra entrada de usuário encontrada.", Foreground = _pal.TextMuted, FontSize = 12 });
-        bool f1 = true;
-        foreach (var e in hkcuItems)
+        // Mode Sub-Tabs: Todos | Segundo Plano | Janela Aberta | Sistema (HKLM)
+        var tabBar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
+        var tabs = new[]
         {
-            if (!f1) leftSp.Children.Add(new Border { Height = 1, Background = _pal.Divider, Margin = new Thickness(0, 5, 0, 5) });
-            f1 = false;
-            var item = e;
-            leftSp.Children.Add(MakeCompactRackToggle(item.Name, $"{item.ImpactHint} ({item.ValueKind})", true, on =>
+            Tuple.Create("Todos", $"Todos ({hkcuItems.Count + hklmItems.Count})"),
+            Tuple.Create("Segundo Plano", $"Segundo Plano ({bgCount})"),
+            Tuple.Create("Janela Aberta", $"Janela Aberta ({visCount})"),
+            Tuple.Create("Sistema", $"Sistema / Protegidos ({hklmItems.Count})")
+        };
+        foreach (var t in tabs)
+        {
+            string tabKey = t.Item1;
+            string tabLbl = t.Item2;
+            UIElement tb = _startupTab == tabKey
+                ? MakePrimaryButton(null, tabLbl, () => { _startupTab = tabKey; BuildShellAndDraw(); }, capsule: true, height: 28, fontSize: 11.5)
+                : MakeSecondaryButton(tabLbl, () => { _startupTab = tabKey; BuildShellAndDraw(); }, 28, 11.5);
+            var wrap = new Border { Margin = new Thickness(0, 0, 6, 0), Child = tb };
+            tabBar.Children.Add(wrap);
+        }
+        _body.Children.Add(tabBar);
+
+        // User Startup Entries (HKCU) with Real App Logo + 1-Click Segundo Plano / Janela Aberta Switcher
+        if (_startupTab != "Sistema")
+        {
+            var filteredUser = hkcuItems.Where(e =>
+                _startupTab == "Todos" ||
+                (_startupTab == "Segundo Plano" && e.StartsInBackground) ||
+                (_startupTab == "Janela Aberta" && !e.StartsInBackground)).ToList();
+
+            var userSp = new StackPanel();
+            var uHead = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            uHead.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            uHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            string sectionTitle = _startupTab == "Segundo Plano"
+                ? $"Apps em Segundo Plano — Pré-abertos sem tela ({filteredUser.Count})"
+                : _startupTab == "Janela Aberta"
+                    ? $"Apps com Janela Aberta na 1ª tela ({filteredUser.Count})"
+                    : $"Seus Aplicativos na Inicialização — HKCU ({filteredUser.Count})";
+            uHead.Children.Add(new TextBlock { Text = sectionTitle, Foreground = _pal.TextPrimary, FontSize = 13.5, FontWeight = FontWeights.Bold });
+            var uBadge = MakeBadge("Alteração instantânea • 100% reversível");
+            Grid.SetColumn(uBadge, 1);
+            uHead.Children.Add(uBadge);
+            userSp.Children.Add(uHead);
+
+            if (filteredUser.Count == 0)
             {
-                if (!on && AskConfirm($"Remover '{item.Name}' da inicialização desta conta?\nO valor original será salvo no Histórico para restauração."))
-                    RunSingleTask("Desativar inicialização • " + item.Name, () => Engine.Change("startup_hkcu:" + item.Name, "-", "Inicialização • " + item.Name));
-                else BuildShellAndDraw();
-            }));
-        }
-        var lc = MakeCard(leftSp, new Thickness(14, 12, 14, 12));
-        lc.Margin = new Thickness(0, 0, 7, 0);
-        Grid.SetColumn(lc, 0);
-        split.Children.Add(lc);
+                string emptyMsg = _startupTab == "Segundo Plano"
+                    ? "Nenhum app está marcado para abrir em Segundo Plano ainda. Clique em \"Segundo Plano\" em qualquer app da aba Todos ou use \"+ Adicionar App\"."
+                    : _startupTab == "Janela Aberta"
+                        ? "Nenhum app está marcado para abrir com Janela Aberta."
+                        : "Nenhum aplicativo de usuário configurado na inicialização ainda. Clique em \"+ Adicionar App\" acima.";
+                userSp.Children.Add(new TextBlock { Text = emptyMsg, Foreground = _pal.TextMuted, FontSize = 12, Margin = new Thickness(0, 4, 0, 4), TextWrapping = TextWrapping.Wrap });
+            }
+            else
+            {
+                bool first = true;
+                foreach (var e in filteredUser)
+                {
+                    if (!first) userSp.Children.Add(new Border { Height = 1, Background = _pal.Divider, Margin = new Thickness(0, 6, 0, 6) });
+                    first = false;
+                    var item = e;
 
-        var rightSp = new StackPanel();
-        rightSp.Children.Add(new TextBlock { Text = $"Computador & Drivers — HKLM ({hklmItems.Count} protegidos)", Foreground = _pal.TextPrimary, FontSize = 13.5, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 8) });
-        if (hklmItems.Count == 0) rightSp.Children.Add(new TextBlock { Text = "Nenhuma entrada global detectada.", Foreground = _pal.TextMuted, FontSize = 12 });
-        bool f2 = true;
-        foreach (var e in hklmItems)
-        {
-            if (!f2) rightSp.Children.Add(new Border { Height = 1, Background = _pal.Divider, Margin = new Thickness(0, 5, 0, 5) });
-            f2 = false;
-            var g = new Grid();
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var ts = new StackPanel();
-            ts.Children.Add(new TextBlock { Text = e.Name, Foreground = _pal.TextPrimary, FontSize = 12, FontWeight = FontWeights.SemiBold });
-            ts.Children.Add(new TextBlock { Text = e.ImpactHint, Foreground = _pal.TextMuted, FontSize = 10.5 });
-            g.Children.Add(ts);
-            var lb = MakeBadge("Protegido");
-            Grid.SetColumn(lb, 1);
-            g.Children.Add(lb);
-            rightSp.Children.Add(g);
+                    var row = new Grid();
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(30) });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                    // Native App Icon
+                    var ico = !string.IsNullOrWhiteSpace(item.ExecutablePath) ? AppIconExtractor.GetIcon(item.ExecutablePath) : null;
+                    UIElement iconEl = ico != null
+                        ? (UIElement)new Image { Source = ico, Width = 20, Height = 20, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left }
+                        : VectorIcons.Create("rocket", _pal.Accent, 16);
+                    row.Children.Add(iconEl);
+
+                    // Title + Mode Description
+                    var mid = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+                    mid.Children.Add(new TextBlock { Text = item.Name, Foreground = _pal.TextPrimary, FontSize = 12.5, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+                    mid.Children.Add(new TextBlock { Text = item.ImpactHint, Foreground = _pal.TextMuted, FontSize = 10.5, TextTrimming = TextTrimming.CharacterEllipsis });
+                    Grid.SetColumn(mid, 1);
+                    row.Children.Add(mid);
+
+                    // 1-Click Mode Switcher (Segundo Plano | Janela Aberta) + Remove Toggle
+                    var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                    UIElement bgBtn = item.StartsInBackground
+                        ? MakePrimaryButton(null, "Segundo Plano", () => { }, capsule: true, height: 25, fontSize: 10.5)
+                        : MakeSecondaryButton("Segundo Plano", () =>
+                        {
+                            string newCmd = StartupModeHelper.ToBackgroundCommand(item.Command, Engine.Self);
+                            RunSingleTask($"Segundo Plano • {item.Name}",
+                                () => Engine.Change("startup_hkcu:" + item.Name, newCmd, $"Inicialização • {item.Name} (Segundo Plano)"));
+                        }, 25, 10.5);
+
+                    UIElement visBtn = !item.StartsInBackground
+                        ? MakePrimaryButton(null, "Janela Aberta", () => { }, capsule: true, height: 25, fontSize: 10.5)
+                        : MakeSecondaryButton("Janela Aberta", () =>
+                        {
+                            string newCmd = StartupModeHelper.ToNormalWindowCommand(item.Command);
+                            RunSingleTask($"Janela Aberta • {item.Name}",
+                                () => Engine.Change("startup_hkcu:" + item.Name, newCmd, $"Inicialização • {item.Name} (Janela Aberta)"));
+                        }, 25, 10.5);
+                    if (visBtn is FrameworkElement feVis) feVis.Margin = new Thickness(5, 0, 10, 0);
+
+                    right.Children.Add(bgBtn);
+                    right.Children.Add(visBtn);
+                    right.Children.Add(Gauges.CreateToggleSwitch(_pal, true, on =>
+                    {
+                        if (!on && AskConfirm($"Remover '{item.Name}' da inicialização desta conta?\nO valor original será salvo no Histórico para restauração."))
+                            RunSingleTask("Desativar inicialização • " + item.Name, () => Engine.Change("startup_hkcu:" + item.Name, "-", "Inicialização • " + item.Name));
+                        else BuildShellAndDraw();
+                    }, item.Name));
+                    Grid.SetColumn(right, 2);
+                    row.Children.Add(right);
+
+                    userSp.Children.Add(row);
+                }
+            }
+
+            var userCard = MakeCard(userSp, new Thickness(14, 12, 14, 12));
+            userCard.Margin = new Thickness(0, 0, 0, 10);
+            _body.Children.Add(userCard);
         }
-        var rc = MakeCard(rightSp, new Thickness(14, 12, 14, 12));
-        rc.Margin = new Thickness(7, 0, 0, 0);
-        Grid.SetColumn(rc, 1);
-        split.Children.Add(rc);
-        _body.Children.Add(split);
+
+        // System / Protected Entries (HKLM) shown in "Todos" and "Sistema"
+        if (_startupTab == "Todos" || _startupTab == "Sistema")
+        {
+            var rightSp = new StackPanel();
+            rightSp.Children.Add(new TextBlock { Text = $"Computador & Drivers — HKLM ({hklmItems.Count} protegidos)", Foreground = _pal.TextPrimary, FontSize = 13.5, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 8) });
+            if (hklmItems.Count == 0) rightSp.Children.Add(new TextBlock { Text = "Nenhuma entrada global detectada.", Foreground = _pal.TextMuted, FontSize = 12 });
+            bool f2 = true;
+            foreach (var e in hklmItems)
+            {
+                if (!f2) rightSp.Children.Add(new Border { Height = 1, Background = _pal.Divider, Margin = new Thickness(0, 5, 0, 5) });
+                f2 = false;
+                var g = new Grid();
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var ts = new StackPanel();
+                ts.Children.Add(new TextBlock { Text = e.Name, Foreground = _pal.TextPrimary, FontSize = 12, FontWeight = FontWeights.SemiBold });
+                ts.Children.Add(new TextBlock { Text = e.ImpactHint, Foreground = _pal.TextMuted, FontSize = 10.5 });
+                g.Children.Add(ts);
+                var lb = MakeBadge("Protegido");
+                Grid.SetColumn(lb, 1);
+                g.Children.Add(lb);
+                rightSp.Children.Add(g);
+            }
+            var rc = MakeCard(rightSp, new Thickness(14, 12, 14, 12));
+            _body.Children.Add(rc);
+        }
     }
 
     // =========================================================================
