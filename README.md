@@ -1,4 +1,4 @@
-# Ignite Pro 7.0 (`v7.0.3.4`)
+# Ignite Pro 7.0 (`v7.0.3.5`)
 
 **Otimizador de desempenho e central gamer nativo para Windows 10/11 (x64, C# WPF / .NET Framework 4.8+)** — focado em fluidez real, baixa latência, telemetria honesta **sem driver de kernel**, controle reversível de todas as alterações e conformidade integral com a **LGPD (Lei nº 13.709/2018)**.
 
@@ -6,13 +6,14 @@
 
 ## Principais Recursos
 
-- **12 Telas Dedicadas em 4 Categorias (`MONITORAMENTO`, `OTIMIZAÇÃO`, `SISTEMA & APPS`, `CONTROLE`):**
+- **13 Telas Dedicadas em 4 Categorias (`MONITORAMENTO`, `OTIMIZAÇÃO`, `SISTEMA & APPS`, `CONTROLE`):**
   - **Dashboard:** telemetria ao vivo de CPU (clock boost real via `% Processor Performance`), RAM (ativo + Standby Cache), GPU (VRAM global DXGI/PDH + temperatura nativa WDDM via `D3DKMTQueryAdapterInfo`, sem driver) e Rede (Download/Upload, Ping ICMP, Jitter e Perda).
   - **Modo Gamer Global (Tema Vermelho) & Perfis `.cfg`:** alterna toda a interface para o tema carmesim, ativa o plano *Ignite Máximo* (`CPMINCORES=100%`, `PERFBOOSTMODE=2`, `PROCFREQMAX=0`, PCIe ASPM e USB Suspend desligados na tomada), aplica `EcoQoS` em apps de fundo e organiza jogos por categorias com arquivos de perfil individuais e Auto-Boost reversível.
   - **Energia & CPU:** matriz ao vivo de núcleos lógicos + controles diretos `powrprof.dll` sem overclock arriscado.
   - **Memory Cleaner & Disk Optimizer:** visão proporcional de memória, multi-unidades (`C:`, `F:`, `G:`…), limpeza segura de temporários (ignorando links simbólicos) e TRIM.
   - **Desinstalar Apps & Microsoft Edge:** aba dedicada para apps Desktop (Win32/MSI), UWP e remoção do Microsoft Edge via instalador oficial **preservando 100% o WebView2 Runtime**, com opção reversível para bloquear reinstalação.
   - **Processos, Serviços & Inicialização:** identidade composta de processos (`PID + criação + sessão`) + EcoQoS, inventário SCM completo com serviços críticos/anti-cheat protegidos e controle separado `HKCU` vs `HKLM`.
+  - **Reparo do Windows (DISM, SFC, Rede & Disco):** central oficial de integridade (`DISM /CheckHealth`, `/ScanHealth`, `/RestoreHealth`, `/StartComponentCleanup`, `sfc /scannow`, `ipconfig /flushdns`, `netsh winsock/int ip reset`, `chkdsk C: /scan`, `wsreset`, `mdsched`) com Reparo Completo em 1 clique e acesso direto aos logs CBS/DISM.
   - **Scripts (`.ps1` / `.bat`):** ambiente limpo sem scripts pré-selecionados para colar, digitar ou importar arquivos PowerShell (`.ps1`) ou Batch (`.bat`), executar sob demanda (`Run`) com saída ao vivo no console integrado ou em modo elevado (UAC).
   - **Histórico (Diário Transacional v2):** gravação de intenção antes de escrever no sistema, backup `.bak`, checksum SHA-256 por linha e detecção de conflitos externos antes de desfazer.
   - **Configurações, Atualizações & Wiki:**

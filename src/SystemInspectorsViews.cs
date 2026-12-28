@@ -887,7 +887,8 @@ public partial class MainWindow
             ("Serviços do Windows (SCM)", "Consulta gatilhos, início atrasado e dependências bidirecionais via advapi32.dll. Protege Defender, Firewall, Update, áudio, rede e anti-cheat; permite alternar apenas serviços opcionais homologados, parados e sem dependentes."),
             ("Histórico (Diário Transacional v2)", "Grava a intenção em disco com checksum SHA-256 e backup .bak antes de tocar no Windows. Detecta alterações externas para não sobrescrever ajustes manuais e permite desfazer operações independentes em qualquer ordem."),
             ("Executor de Scripts (.ps1 / .bat)", "Ambiente 100% limpo (sem scripts pré-selecionados) para escrever, colar ou importar seus próprios arquivos PowerShell (.ps1) ou Batch (.bat), executar sob demanda e acompanhar a saída do console em tempo real."),
-            ("Atualizador Seguro GitHub (SHA-256 & LGPD)", "100% sob demanda (nunca conecta sem seu clique). Consulta o repositório oficial no GitHub via TLS 1.2+ sem enviar dados pessoais e exige conferência criptográfica SHA-256 antes de instalar qualquer atualização.")
+            ("Reparo do Windows (DISM / SFC / Rede / Disco)", "Central dedicada de integridade com comandos oficiais do System32: DISM (/CheckHealth, /ScanHealth, /RestoreHealth, /StartComponentCleanup), sfc /scannow, Flush DNS, redefinição Winsock/TCP-IP, chkdsk online, wsreset e Diagnóstico de Memória."),
+            ("Atualizador Seguro (SHA-256 & LGPD)", "100% sob demanda (nunca conecta sem seu clique). Consulta o canal oficial via TLS 1.2+ sem enviar dados pessoais e exige conferência criptográfica SHA-256 antes de instalar qualquer atualização.")
         };
 
         var listHost = new StackPanel();

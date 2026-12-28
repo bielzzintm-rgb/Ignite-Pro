@@ -20,10 +20,10 @@ using Forms = System.Windows.Forms;
 using static Engine;
 using static Rules;
 
-[assembly: System.Reflection.AssemblyVersion("7.0.3.4")]
-[assembly: System.Reflection.AssemblyFileVersion("7.0.3.4")]
+[assembly: System.Reflection.AssemblyVersion("7.0.3.5")]
+[assembly: System.Reflection.AssemblyFileVersion("7.0.3.5")]
 [assembly: System.Reflection.AssemblyProduct("Ignite Pro")]
-[assembly: System.Reflection.AssemblyTitle("Ignite Pro 7.0 Preview 3.4")]
+[assembly: System.Reflection.AssemblyTitle("Ignite Pro 7.0 Preview 3.5")]
 
 public enum AppPage
 {
@@ -36,9 +36,10 @@ public enum AppPage
     Processes = 6,
     Services = 7,
     Startup = 8,
-    ScriptRunner = 9,
-    History = 10,
-    Settings = 11
+    WindowsRepair = 9,
+    ScriptRunner = 10,
+    History = 11,
+    Settings = 12
 }
 
 public partial class MainWindow : Window
@@ -65,6 +66,7 @@ public partial class MainWindow : Window
         }),
         ("CONTROLE", new[]
         {
+            (AppPage.WindowsRepair, "wrench", "Reparo do Windows"),
             (AppPage.ScriptRunner, "terminal", "Scripts (.ps1/.bat)"),
             (AppPage.History, "history", "Histórico"),
             (AppPage.Settings, "settings", "Configurações")
@@ -418,7 +420,7 @@ public partial class MainWindow : Window
         sideBorder.Child = sideDock;
 
         // Bottom Theme Selector (Seletor de Temas)
-        var themeArea = new StackPanel { Margin = new Thickness(12, 4, 12, 12) };
+        var themeArea = new StackPanel { Margin = new Thickness(12, 2, 12, 9) };
         DockPanel.SetDock(themeArea, Dock.Bottom);
         themeArea.Children.Add(new TextBlock
         {
@@ -460,7 +462,7 @@ public partial class MainWindow : Window
         var brandRow = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Margin = new Thickness(16, 10, 12, 8),
+            Margin = new Thickness(16, 8, 12, 7),
             VerticalAlignment = VerticalAlignment.Center
         };
         brandRow.Children.Add(VectorIcons.CreateLogo(26));
@@ -485,9 +487,9 @@ public partial class MainWindow : Window
             {
                 Text = group.section,
                 Foreground = _pal.TextMuted,
-                FontSize = 9.5,
+                FontSize = 9.0,
                 FontWeight = FontWeights.Bold,
-                Margin = new Thickness(18, 5, 10, 1),
+                Margin = new Thickness(18, 4, 10, 1),
                 Opacity = 0.78
             });
             foreach (var item in group.items)
@@ -559,6 +561,7 @@ public partial class MainWindow : Window
             case AppPage.Processes: BuildProcessesPage(); break;
             case AppPage.Services: BuildServicesPage(); break;
             case AppPage.Startup: BuildStartupManagerPage(); break;
+            case AppPage.WindowsRepair: BuildWindowsRepairPage(); break;
             case AppPage.ScriptRunner: BuildScriptRunnerPage(); break;
             case AppPage.History: BuildHistoryPage(); break;
             case AppPage.Settings: BuildSettingsPage(); break;
@@ -600,13 +603,13 @@ public partial class MainWindow : Window
 
     private Button MakeNavItem(string iconKey, string label, bool active, Action onClick)
     {
-        var host = new Grid { Height = 29 };
+        var host = new Grid { Height = 27 };
         if (active)
         {
             host.Children.Add(new Border
             {
                 Width = 3.5,
-                Height = 20,
+                Height = 18,
                 CornerRadius = new CornerRadius(0, 3, 3, 0),
                 Background = _pal.Accent,
                 HorizontalAlignment = HorizontalAlignment.Left,
@@ -1090,7 +1093,9 @@ public partial class MainWindow : Window
             ("14-Configuracoes-Escuro.png", AppTheme.Dark, AppPage.Settings),
             ("15-EnergiaCpu-Gamer.png", AppTheme.Gamer, AppPage.EnergyCpu),
             ("19-Scripts-Executor-Escuro.png", AppTheme.Dark, AppPage.ScriptRunner),
-            ("20-Scripts-Executor-Gamer.png", AppTheme.Gamer, AppPage.ScriptRunner)
+            ("20-Scripts-Executor-Gamer.png", AppTheme.Gamer, AppPage.ScriptRunner),
+            ("21-ReparoWindows-Escuro.png", AppTheme.Dark, AppPage.WindowsRepair),
+            ("22-ReparoWindows-Gamer.png", AppTheme.Gamer, AppPage.WindowsRepair)
         };
 
         foreach (var sh in shots)
