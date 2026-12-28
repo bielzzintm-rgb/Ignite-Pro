@@ -331,7 +331,7 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, "Não foi possível ler o arquivo selecionado:\n" + ex.Message, "Ignite Pro • Executor de Scripts", MessageBoxButton.OK, MessageBoxImage.Warning);
+            NotifyWarning("Não foi possível ler o arquivo selecionado:\n" + ex.Message, "Ignite Pro • Executor de Scripts");
         }
     }
 
@@ -356,7 +356,7 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, "Erro ao salvar arquivo:\n" + ex.Message, "Ignite Pro • Executor de Scripts", MessageBoxButton.OK, MessageBoxImage.Warning);
+            NotifyWarning("Erro ao salvar arquivo:\n" + ex.Message, "Ignite Pro • Executor de Scripts");
         }
     }
 
@@ -399,7 +399,7 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, "Falha ao preparar arquivo temporário do script:\n" + ex.Message, "Ignite Pro • Executor de Scripts", MessageBoxButton.OK, MessageBoxImage.Error);
+            NotifyError("Falha ao preparar arquivo temporário do script:\n" + ex.Message, "Ignite Pro • Executor de Scripts");
             return;
         }
 
