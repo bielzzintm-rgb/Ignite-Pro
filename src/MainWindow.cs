@@ -20,10 +20,10 @@ using Forms = System.Windows.Forms;
 using static Engine;
 using static Rules;
 
-[assembly: System.Reflection.AssemblyVersion("7.0.3.6")]
-[assembly: System.Reflection.AssemblyFileVersion("7.0.3.6")]
+[assembly: System.Reflection.AssemblyVersion("7.0.3.7")]
+[assembly: System.Reflection.AssemblyFileVersion("7.0.3.7")]
 [assembly: System.Reflection.AssemblyProduct("Ignite Pro")]
-[assembly: System.Reflection.AssemblyTitle("Ignite Pro 7.0 Preview 3.6")]
+[assembly: System.Reflection.AssemblyTitle("Ignite Pro 7.0 Preview 3.7")]
 
 public enum AppPage
 {
@@ -32,14 +32,15 @@ public enum AppPage
     EnergyCpu = 2,
     MemoryCleaner = 3,
     DiskOptimizer = 4,
-    UninstallApps = 5,
-    Processes = 6,
-    Services = 7,
-    Startup = 8,
-    WindowsRepair = 9,
-    ScriptRunner = 10,
-    History = 11,
-    Settings = 12
+    Drivers = 5,
+    UninstallApps = 6,
+    Processes = 7,
+    Services = 8,
+    Startup = 9,
+    WindowsRepair = 10,
+    ScriptRunner = 11,
+    History = 12,
+    Settings = 13
 }
 
 public partial class MainWindow : Window
@@ -59,6 +60,7 @@ public partial class MainWindow : Window
         }),
         ("SISTEMA & APPS", new[]
         {
+            (AppPage.Drivers, "cpu", "Drivers (WHQL)"),
             (AppPage.UninstallApps, "broom", "Desinstalar Apps"),
             (AppPage.Processes, "processes", "Processos"),
             (AppPage.Services, "settings", "Serviços"),
@@ -568,7 +570,7 @@ public partial class MainWindow : Window
         var brandRow = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Margin = new Thickness(16, 8, 12, 7),
+            Margin = new Thickness(16, 6, 12, 5),
             VerticalAlignment = VerticalAlignment.Center
         };
         brandRow.Children.Add(VectorIcons.CreateLogo(26));
@@ -593,9 +595,9 @@ public partial class MainWindow : Window
             {
                 Text = group.section,
                 Foreground = _pal.TextMuted,
-                FontSize = 9.0,
+                FontSize = 8.8,
                 FontWeight = FontWeights.Bold,
-                Margin = new Thickness(18, 4, 10, 1),
+                Margin = new Thickness(18, 3, 10, 0),
                 Opacity = 0.78
             });
             foreach (var item in group.items)
@@ -663,6 +665,7 @@ public partial class MainWindow : Window
             case AppPage.EnergyCpu: BuildEnergyCpuPage(); break;
             case AppPage.MemoryCleaner: BuildMemoryCleanerPage(); break;
             case AppPage.DiskOptimizer: BuildDiskOptimizerPage(); break;
+            case AppPage.Drivers: BuildDriversPage(); break;
             case AppPage.UninstallApps: BuildUninstallAppsPage(); break;
             case AppPage.Processes: BuildProcessesPage(); break;
             case AppPage.Services: BuildServicesPage(); break;
@@ -709,13 +712,13 @@ public partial class MainWindow : Window
 
     private Button MakeNavItem(string iconKey, string label, bool active, Action onClick)
     {
-        var host = new Grid { Height = 27 };
+        var host = new Grid { Height = 25 };
         if (active)
         {
             host.Children.Add(new Border
             {
                 Width = 3.5,
-                Height = 18,
+                Height = 16,
                 CornerRadius = new CornerRadius(0, 3, 3, 0),
                 Background = _pal.Accent,
                 HorizontalAlignment = HorizontalAlignment.Left,
@@ -1201,7 +1204,9 @@ public partial class MainWindow : Window
             ("19-Scripts-Executor-Escuro.png", AppTheme.Dark, AppPage.ScriptRunner),
             ("20-Scripts-Executor-Gamer.png", AppTheme.Gamer, AppPage.ScriptRunner),
             ("21-ReparoWindows-Escuro.png", AppTheme.Dark, AppPage.WindowsRepair),
-            ("22-ReparoWindows-Gamer.png", AppTheme.Gamer, AppPage.WindowsRepair)
+            ("22-ReparoWindows-Gamer.png", AppTheme.Gamer, AppPage.WindowsRepair),
+            ("24-Drivers-Escuro.png", AppTheme.Dark, AppPage.Drivers),
+            ("25-Drivers-Gamer.png", AppTheme.Gamer, AppPage.Drivers)
         };
 
         foreach (var sh in shots)
@@ -1212,7 +1217,7 @@ public partial class MainWindow : Window
             if (sh.page == AppPage.EnergyCpu) await SampleTelemetryAsync();
             BuildShellAndDraw();
             UpdateLayout();
-            int waitMs = sh.page == AppPage.UninstallApps ? 4800 : (sh.page == AppPage.Services || sh.page == AppPage.Processes) ? 1800 : 450;
+            int waitMs = sh.page == AppPage.UninstallApps ? 4800 : (sh.page == AppPage.Drivers || sh.page == AppPage.Services || sh.page == AppPage.Processes) ? 2400 : 450;
             await Task.Delay(waitMs);
             UpdateLayout();
             SaveVisualPng(Path.Combine(outDir, sh.file));
