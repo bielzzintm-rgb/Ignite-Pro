@@ -358,9 +358,18 @@ public class AddStartupAppDialog : Window
 
     private async Task LoadShortcutsAsync()
     {
-        _allApps = await Task.Run(() => DiscoverLaunchableShortcuts());
-        _statusLbl.Text = $"{_allApps.Count} aplicativo(s) prontos para adicionar com 1 clique";
-        RenderList();
+        try
+        {
+            _allApps = await Task.Run(() => DiscoverLaunchableShortcuts());
+            _statusLbl.Text = _allApps.Count > 0
+                ? $"{_allApps.Count} aplicativo(s) prontos para adicionar com 1 clique"
+                : "Nenhum atalho encontrado no Menu Iniciar. Use \"Procurar .exe…\" acima.";
+            RenderList();
+        }
+        catch (Exception ex)
+        {
+            _statusLbl.Text = "Use \"Procurar .exe…\" acima (" + ex.Message + ")";
+        }
     }
 
     private void RenderList()
@@ -392,6 +401,36 @@ public class AddStartupAppDialog : Window
         }
     }
 
+    private static IEnumerable<string> SafeEnumerateLnkFiles(string root)
+    {
+        var stack = new Stack<string>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            string dir = stack.Pop();
+            string[] files = null;
+            try { files = Directory.GetFiles(dir, "*.lnk"); } catch { }
+            if (files != null)
+            {
+                foreach (var f in files) yield return f;
+            }
+            string[] subdirs = null;
+            try { subdirs = Directory.GetDirectories(dir); } catch { }
+            if (subdirs != null)
+            {
+                foreach (var sd in subdirs)
+                {
+                    try
+                    {
+                        if ((File.GetAttributes(sd) & FileAttributes.ReparsePoint) == 0)
+                            stack.Push(sd);
+                    }
+                    catch { }
+                }
+            }
+        }
+    }
+
     public static List<LaunchableAppShortcut> DiscoverLaunchableShortcuts()
     {
         var results = new List<LaunchableAppShortcut>();
@@ -406,54 +445,81 @@ public class AddStartupAppDialog : Window
         };
 
         Type shellType = Type.GetTypeFromProgID("WScript.Shell");
-        if (shellType == null) return results;
         dynamic shell = null;
-        try { shell = Activator.CreateInstance(shellType); }
-        catch { return results; }
-
-        foreach (var root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
+        if (shellType != null)
         {
-            if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) continue;
-            IEnumerable<string> lnks;
-            try { lnks = Directory.EnumerateFiles(root, "*.lnk", SearchOption.AllDirectories); }
-            catch { continue; }
+            try { shell = Activator.CreateInstance(shellType); } catch { }
+        }
 
-            foreach (var lnk in lnks)
+        if (shell != null)
+        {
+            foreach (var root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
             {
-                try
+                if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) continue;
+
+                foreach (var lnk in SafeEnumerateLnkFiles(root))
                 {
-                    string name = Path.GetFileNameWithoutExtension(lnk);
-                    if (string.IsNullOrWhiteSpace(name)) continue;
-                    string nl = name.ToLowerInvariant();
-                    if (nl.Contains("desinstalar") || nl.Contains("uninstall") || nl.Contains("readme") || nl.Contains("leia-me") || nl.Contains("help") || nl.Contains("manual") || nl.Contains("ignite pro"))
-                        continue;
-
-                    dynamic sc = shell.CreateShortcut(lnk);
-                    string target = Convert.ToString(sc.TargetPath) ?? "";
-                    string args = Convert.ToString(sc.Arguments) ?? "";
-                    string iconLoc = Convert.ToString(sc.IconLocation) ?? "";
-
-                    if (string.IsNullOrWhiteSpace(target) || !target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || !File.Exists(target))
-                        continue;
-
-                    string exeLow = Path.GetFileName(target).ToLowerInvariant();
-                    if (exeLow.StartsWith("unins") || exeLow == "msiexec.exe" || exeLow == "cmd.exe" || exeLow == "powershell.exe" || exeLow == "rundll32.exe")
-                        continue;
-
-                    if (!seen.Add(name)) continue;
-
-                    string resolvedIcon = (!string.IsNullOrWhiteSpace(iconLoc) && !iconLoc.StartsWith(",")) ? iconLoc : target;
-                    results.Add(new LaunchableAppShortcut
+                    try
                     {
-                        Name = name,
-                        ExePath = target,
-                        Arguments = args.Trim(),
-                        IconPath = resolvedIcon
-                    });
+                        string name = Path.GetFileNameWithoutExtension(lnk);
+                        if (string.IsNullOrWhiteSpace(name)) continue;
+                        string nl = name.ToLowerInvariant();
+                        if (nl.Contains("desinstalar") || nl.Contains("uninstall") || nl.Contains("readme") || nl.Contains("leia-me") || nl.Contains("help") || nl.Contains("manual") || nl.Contains("ignite pro"))
+                            continue;
+
+                        dynamic sc = shell.CreateShortcut(lnk);
+                        string target = Convert.ToString(sc.TargetPath) ?? "";
+                        string args = Convert.ToString(sc.Arguments) ?? "";
+                        string iconLoc = Convert.ToString(sc.IconLocation) ?? "";
+
+                        if (string.IsNullOrWhiteSpace(target) || !target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || !File.Exists(target))
+                            continue;
+
+                        string exeLow = Path.GetFileName(target).ToLowerInvariant();
+                        if (exeLow.StartsWith("unins") || exeLow == "msiexec.exe" || exeLow == "cmd.exe" || exeLow == "powershell.exe" || exeLow == "rundll32.exe")
+                            continue;
+
+                        if (!seen.Add(name)) continue;
+
+                        string resolvedIcon = (!string.IsNullOrWhiteSpace(iconLoc) && !iconLoc.StartsWith(",")) ? iconLoc : target;
+                        results.Add(new LaunchableAppShortcut
+                        {
+                            Name = name,
+                            ExePath = target,
+                            Arguments = args.Trim(),
+                            IconPath = resolvedIcon
+                        });
+                    }
+                    catch { }
                 }
-                catch { }
+            }
+            try { Marshal.ReleaseComObject(shell); } catch { }
+        }
+
+        // Also enrich with installed Desktop apps that expose a direct .exe path
+        try
+        {
+            foreach (var app in AppUninstaller.DiscoverAllApps())
+            {
+                if (app.Kind != "Desktop" || app.IsProtected || string.IsNullOrWhiteSpace(app.IconSourcePath)) continue;
+                string cleanExe = app.IconSourcePath.Trim().Trim('"');
+                int comma = cleanExe.LastIndexOf(',');
+                if (comma > 2) cleanExe = cleanExe.Substring(0, comma).Trim().Trim('"');
+                if (!cleanExe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || !File.Exists(cleanExe)) continue;
+                string exeLow = Path.GetFileName(cleanExe).ToLowerInvariant();
+                if (exeLow.StartsWith("unins") || exeLow == "msiexec.exe" || exeLow.Contains("setup")) continue;
+                if (!seen.Add(app.Name)) continue;
+
+                results.Add(new LaunchableAppShortcut
+                {
+                    Name = app.Name,
+                    ExePath = cleanExe,
+                    Arguments = "",
+                    IconPath = cleanExe
+                });
             }
         }
+        catch { }
 
         return results.OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList();
     }
