@@ -50,7 +50,7 @@ class Checks
         // --- P0 #4 Strict Elevation Allowlist & Power/Service/DNS Validation ---
         Check(AllowedElevationActions.Contains("gamer_on") && AllowedElevationActions.Contains("gamer_off"), "Broker permite gamer_on/gamer_off");
         Check(AllowedElevationActions.Contains("edge_uninstall") && AllowedElevationActions.Contains("edge_block_reinstall"), "Broker permite edge_uninstall e edge_block_reinstall");
-        Check(AllowedElevationActions.Contains("memory_clean") && AllowedElevationActions.Contains("debloat_tweak"), "Broker permite memory_clean e debloat_tweak");
+        Check(AllowedElevationActions.Contains("memory_clean") && AllowedElevationActions.Contains("debloat_tweak") && AllowedElevationActions.Contains("debloat_batch"), "Broker permite memory_clean, debloat_tweak e debloat_batch (1 UAC)");
         Check(!AllowedElevationActions.Contains("cmd") && !AllowedElevationActions.Contains("shell"), "Broker bloqueia shell livre");
         Check(ValidPowerValue("CPMINCORES", 100) && !ValidPowerValue("CPMINCORES", 150), "Validação CPMINCORES 0..100");
         Check(ValidPowerValue("PERFBOOSTMODE", 2) && !ValidPowerValue("PERFBOOSTMODE", 9), "Validação PERFBOOSTMODE 0..6");
