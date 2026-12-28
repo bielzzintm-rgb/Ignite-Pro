@@ -79,6 +79,8 @@ public static class AppUninstaller
         return false;
     }
 
+    private const string EdgeBrowserAppGuid = "{56EB18F8-B008-4CBD-B6D2-8C97FE7E9062}";
+
     public static EdgeStatusInfo InspectMicrosoftEdge()
     {
         var info = new EdgeStatusInfo();
@@ -90,7 +92,17 @@ public static class AppUninstaller
 
         foreach (var root in roots)
         {
-            if (!Directory.Exists(root)) continue;
+            string msedgeExe = Path.Combine(root, "msedge.exe");
+            if (!File.Exists(msedgeExe)) continue;
+
+            info.IsInstalled = true;
+            try
+            {
+                var fvi = FileVersionInfo.GetVersionInfo(msedgeExe);
+                if (!string.IsNullOrWhiteSpace(fvi.ProductVersion)) info.Version = fvi.ProductVersion;
+            }
+            catch { }
+
             try
             {
                 foreach (var dir in Directory.GetDirectories(root).OrderByDescending(d => d))
@@ -100,7 +112,6 @@ public static class AppUninstaller
                     string setup = Path.Combine(dir, @"Installer\setup.exe");
                     if (File.Exists(setup))
                     {
-                        info.IsInstalled = true;
                         info.Version = folder;
                         info.SetupExePath = setup;
                         break;
@@ -108,7 +119,7 @@ public static class AppUninstaller
                 }
             }
             catch { }
-            if (info.IsInstalled) break;
+            break;
         }
 
         // Check WebView2 Runtime presence (always preserved!)
@@ -119,13 +130,19 @@ public static class AppUninstaller
         }
         catch { }
 
-        // Check EdgeUpdate reinstall block policy
+        // Check browser-only EdgeUpdate reinstall block policy (preserves WebView2 updates!)
         try
         {
             using (var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Policies\Microsoft\EdgeUpdate"))
             {
-                if (k != null && Convert.ToInt32(k.GetValue("InstallDefault", 1)) == 0)
-                    info.ReinstallBlocked = true;
+                if (k != null)
+                {
+                    var perBrowser = k.GetValue("Install" + EdgeBrowserAppGuid);
+                    var legacyDef = k.GetValue("InstallDefault");
+                    if ((perBrowser != null && Convert.ToInt32(perBrowser) == 0) ||
+                        (legacyDef != null && Convert.ToInt32(legacyDef) == 0))
+                        info.ReinstallBlocked = true;
+                }
             }
         }
         catch { }
@@ -269,47 +286,148 @@ public static class AppUninstaller
         return m.Success ? m.Groups[1].Value.Trim() : pub;
     }
 
-    // Elevated broker action: Official Microsoft Edge uninstall preserving WebView2 Runtime!
+    // Elevated broker action: Browser-only Microsoft Edge removal preserving 100% of WebView2 Runtime, EdgeCore & EdgeUpdate!
     public static bool ExecuteElevatedEdgeUninstall()
     {
         var edge = InspectMicrosoftEdge();
-        if (!edge.IsInstalled || !IsValidOfficialEdgeSetupPath(edge.SetupExePath))
-            return false;
+        if (!edge.IsInstalled) return true;
 
-        // Gracefully close running Edge processes so setup.exe isn't file-locked
-        foreach (var pname in new[] { "msedge", "msedgewebview2_skip_no", "MicrosoftEdgeUpdate" })
+        // 1. Prepare official Edge browser uninstall flags (NEVER touches WebView2 {F3017226-...}!)
+        try
         {
-            if (pname == "msedgewebview2_skip_no") continue; // Explicitly NEVER touch WebView2!
+            using (var dev32 = Registry.LocalMachine.CreateSubKey(@"SOFTWARE\WOW6432Node\Microsoft\EdgeUpdateDev"))
+                dev32?.SetValue("AllowUninstall", "", RegistryValueKind.String);
+            using (var dev64 = Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Microsoft\EdgeUpdateDev"))
+                dev64?.SetValue("AllowUninstall", "", RegistryValueKind.String);
+        }
+        catch { }
+
+        try
+        {
+            using (var un = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Microsoft Edge", true))
+                un?.DeleteValue("NoRemove", false);
+        }
+        catch { }
+
+        try
+        {
+            using (var cs = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\ClientState\" + EdgeBrowserAppGuid, true))
+                cs?.DeleteValue("experiment_control_labels", false);
+        }
+        catch { }
+
+        // Stop ONLY Edge browser processes (explicitly NEVER touches msedgewebview2!)
+        StopEdgeBrowserOnlyProcesses();
+
+        // 2. Run official Edge Browser uninstaller with exact browser-only arguments (--msedge --channel=stable)
+        if (IsValidOfficialEdgeSetupPath(edge.SetupExePath))
+        {
+            try
+            {
+                var pi = new ProcessStartInfo(edge.SetupExePath, "--uninstall --msedge --channel=stable --system-level --verbose-logging --force-uninstall")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                using (var p = Process.Start(pi))
+                {
+                    if (p != null) p.WaitForExit(60000);
+                }
+            }
+            catch { }
+        }
+
+        // Remove only Microsoft.MicrosoftEdge.Stable Appx wrapper if present (NEVER Win32WebViewHost or WebView2)
+        try
+        {
+            Engine.PS("Get-AppxPackage -Name 'Microsoft.MicrosoftEdge.Stable' -ErrorAction SilentlyContinue | Remove-AppxPackage -ErrorAction SilentlyContinue", 25000);
+        }
+        catch { }
+
+        // 3. Windows 11 24H2/25H2 non-EEA fallback: if Microsoft's regional lock left msedge.exe behind,
+        // surgically remove ONLY the Edge browser directory, shortcuts & browser-only registry entries
+        // while keeping EdgeWebView, EdgeCore, and EdgeUpdate 100% intact!
+        if (InspectMicrosoftEdge().IsInstalled)
+        {
+            StopEdgeBrowserOnlyProcesses();
+
+            string[] browserOnlyDirs =
+            {
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Microsoft\Edge"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Microsoft\Edge")
+            };
+            foreach (var dir in browserOnlyDirs)
+            {
+                if (!Directory.Exists(dir)) continue;
+                // Safety guard: NEVER touch EdgeWebView, EdgeCore, or EdgeUpdate!
+                string leaf = Path.GetFileName(dir.TrimEnd('\\'));
+                if (!string.Equals(leaf, "Edge", StringComparison.OrdinalIgnoreCase)) continue;
+                try { Directory.Delete(dir, true); } catch { TryDeleteBrowserFilesBestEffort(dir); }
+            }
+
+            // Clean ONLY Edge browser shortcuts
+            string[] lnks =
+            {
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu), @"Programs\Microsoft Edge.lnk"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory), "Microsoft Edge.lnk"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Microsoft Edge.lnk"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\Microsoft Edge.lnk")
+            };
+            foreach (var lnk in lnks)
+            {
+                try { if (File.Exists(lnk)) File.Delete(lnk); } catch { }
+            }
+
+            // Clean ONLY Edge browser registrations (NEVER WebView2 GUID {F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}!)
+            string[] browserOnlyRegKeys =
+            {
+                @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Microsoft Edge",
+                @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Microsoft Edge",
+                @"SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\" + EdgeBrowserAppGuid,
+                @"SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\ClientState\" + EdgeBrowserAppGuid,
+                @"SOFTWARE\Clients\StartMenuInternet\Microsoft Edge"
+            };
+            foreach (var rk in browserOnlyRegKeys)
+            {
+                try { Registry.LocalMachine.DeleteSubKeyTree(rk, false); } catch { }
+            }
+        }
+
+        // 4. Final verification: Edge browser (msedge.exe) is gone!
+        return !InspectMicrosoftEdge().IsInstalled;
+    }
+
+    private static void StopEdgeBrowserOnlyProcesses()
+    {
+        foreach (var pname in new[] { "msedge", "msedge_proxy", "pwahelper" })
+        {
             foreach (var p in Process.GetProcessesByName(pname))
             {
                 try { p.Kill(); p.WaitForExit(3000); } catch { }
                 finally { p.Dispose(); }
             }
         }
-
-        // Run official Edge Installer with force-uninstall (preserves independent WebView2 Runtime)
-        var pi = new ProcessStartInfo(edge.SetupExePath, "--uninstall --system-level --verbose-logging --force-uninstall")
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-        using (var p = Process.Start(pi))
-        {
-            if (p != null) p.WaitForExit(60000);
-        }
-
-        // Also remove Microsoft.MicrosoftEdge.Stable Appx wrapper if present on Windows 11 24H2+/EEA
-        try
-        {
-            Engine.PS("Get-AppxPackage -Name 'Microsoft.MicrosoftEdge.Stable' -ErrorAction SilentlyContinue | Remove-AppxPackage -ErrorAction SilentlyContinue", 30000);
-        }
-        catch { }
-
-        // Re-verify Edge browser executable removal
-        var after = InspectMicrosoftEdge();
-        return !after.IsInstalled;
     }
 
+    private static void TryDeleteBrowserFilesBestEffort(string dir)
+    {
+        try
+        {
+            foreach (var file in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
+            {
+                try
+                {
+                    File.SetAttributes(file, FileAttributes.Normal);
+                    File.Delete(file);
+                }
+                catch { }
+            }
+            Directory.Delete(dir, true);
+        }
+        catch { }
+    }
+
+    // Blocks ONLY the Edge Browser GUID ({56EB18F8-...}) from reinstalling while letting WebView2 Runtime update normally!
     public static bool ExecuteElevatedEdgeBlockReinstall(bool block)
     {
         try
@@ -317,10 +435,28 @@ public static class AppUninstaller
             using (var k = Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Policies\Microsoft\EdgeUpdate"))
             {
                 if (k == null) return false;
-                if (block) k.SetValue("InstallDefault", 0, RegistryValueKind.DWord);
-                else k.DeleteValue("InstallDefault", false);
-                return true;
+                if (block)
+                {
+                    k.SetValue("Install" + EdgeBrowserAppGuid, 0, RegistryValueKind.DWord);
+                    k.SetValue("Update" + EdgeBrowserAppGuid, 0, RegistryValueKind.DWord);
+                    k.DeleteValue("InstallDefault", false);
+                }
+                else
+                {
+                    k.DeleteValue("Install" + EdgeBrowserAppGuid, false);
+                    k.DeleteValue("Update" + EdgeBrowserAppGuid, false);
+                    k.DeleteValue("InstallDefault", false);
+                }
             }
+            using (var k2 = Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Microsoft\EdgeUpdate"))
+            {
+                if (k2 != null)
+                {
+                    if (block) k2.SetValue("DoNotUpdateToEdgeWithChromium", 1, RegistryValueKind.DWord);
+                    else k2.DeleteValue("DoNotUpdateToEdgeWithChromium", false);
+                }
+            }
+            return true;
         }
         catch { return false; }
     }

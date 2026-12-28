@@ -204,10 +204,13 @@ public static class Engine
             using (var p = Process.Start(new ProcessStartInfo(Self, quoted) { UseShellExecute = true, Verb = "runas" }))
             {
                 if (p == null) throw new UnauthorizedAccessException("Não foi possível iniciar o processo elevado.");
-                if (!p.WaitForExit(45000))
+                int waitMs = brokerArgs[0] == "edge_uninstall" ? 90000 : 45000;
+                if (!p.WaitForExit(waitMs))
                     throw new TimeoutException("Tempo excedido na operação elevada. Reconcilie o estado no Histórico.");
+                if (p.ExitCode == 2)
+                    throw new UnauthorizedAccessException("Alteração recusada ou incompatível (código 2).");
                 if (p.ExitCode != 0)
-                    throw new UnauthorizedAccessException("Alteração recusada ou incompatível (código " + p.ExitCode + ").");
+                    throw new InvalidOperationException("Não foi possível concluir a operação elevada (código " + p.ExitCode + ").");
             }
         }
         catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)

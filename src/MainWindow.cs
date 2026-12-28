@@ -20,10 +20,10 @@ using Forms = System.Windows.Forms;
 using static Engine;
 using static Rules;
 
-[assembly: System.Reflection.AssemblyVersion("7.0.3.2")]
-[assembly: System.Reflection.AssemblyFileVersion("7.0.3.2")]
+[assembly: System.Reflection.AssemblyVersion("7.0.3.3")]
+[assembly: System.Reflection.AssemblyFileVersion("7.0.3.3")]
 [assembly: System.Reflection.AssemblyProduct("Ignite Pro")]
-[assembly: System.Reflection.AssemblyTitle("Ignite Pro 7.0 Preview 3.2")]
+[assembly: System.Reflection.AssemblyTitle("Ignite Pro 7.0 Preview 3.3")]
 
 public enum AppPage
 {

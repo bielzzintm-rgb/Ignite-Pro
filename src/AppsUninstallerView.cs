@@ -51,8 +51,8 @@ public partial class MainWindow
         edgeLeft.Children.Add(new TextBlock
         {
             Text = edge.IsInstalled
-                ? "Remove o navegador Microsoft Edge usando o instalador oficial (setup.exe --force-uninstall) sem danificar aplicativos que usam WebView2."
-                : "O navegador Edge foi removido. O componente WebView2 Runtime continua intacto para apps do Windows.",
+                ? "Remove APENAS o navegador Microsoft Edge (msedge.exe, atalhos e registro de navegador), preservando 100% o WebView2 Runtime, EdgeCore e EdgeUpdate para não quebrar outros apps."
+                : "O navegador Edge foi removido. Os componentes WebView2 Runtime e EdgeCore continuam 100% intactos para apps do Windows.",
             Foreground = _pal.TextMuted,
             FontSize = 11.5,
             TextWrapping = TextWrapping.Wrap,
@@ -62,12 +62,12 @@ public partial class MainWindow
         var blockRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         blockRow.Children.Add(Gauges.CreateToggleSwitch(_pal, edge.ReinstallBlocked, on =>
         {
-            RunSingleTask(on ? "Bloquear reinstalação automática do Edge" : "Permitir reinstalação do Edge",
-                () => Engine.Change("edge_block_reinstall", on ? "1" : "0", "Política de reinstalação do Microsoft Edge"));
-        }, "Bloquear reinstalação automática do Microsoft Edge"));
+            RunSingleTask(on ? "Bloquear reinstalação automática do navegador Edge" : "Permitir reinstalação do navegador Edge",
+                () => Engine.Change("edge_block_reinstall", on ? "1" : "0", "Política de reinstalação do navegador Microsoft Edge"));
+        }, "Bloquear reinstalação automática do navegador Microsoft Edge"));
         blockRow.Children.Add(new TextBlock
         {
-            Text = "Bloquear reinstalação automática pelo Windows Update (EdgeUpdate\\InstallDefault=0 • reversível)",
+            Text = "Bloquear reinstalação automática apenas do navegador Edge (mantém WebView2 atualizando • reversível)",
             Foreground = _pal.TextSecondary,
             FontSize = 11.5,
             Margin = new Thickness(8, 0, 0, 0),

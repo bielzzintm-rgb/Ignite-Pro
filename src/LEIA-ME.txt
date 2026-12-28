@@ -1,9 +1,19 @@
-Ignite Pro 7.0 | Preview 3.2 (7.0.3.2) — Windows 10/11 x64 (.NET Framework 4.8+)
+Ignite Pro 7.0 | Preview 3.3 (7.0.3.3) — Windows 10/11 x64 (.NET Framework 4.8+)
 ================================================================================
 Aplicativo nativo C# WPF focado em desempenho real, telemetria sem driver de
 kernel, arquitetura modular em 12 telas dedicadas, Modo Gamer Global em vermelho,
-Desinstalador de Apps & Microsoft Edge, Executor de Scripts (.ps1/.bat),
-Atualizador Seguro via GitHub (SHA-256) e conformidade integral com a LGPD.
+Desinstalador de Apps & Microsoft Edge (somente navegador, WebView2/EdgeCore
+100% preservados), Executor de Scripts (.ps1/.bat), Atualizador Seguro (SHA-256)
+e conformidade integral com a LGPD.
+
+NOVIDADES DA VERSÃO 7.0.3.3 (PREVIEW 3.3):
+- Correção completa do Desinstalador do Microsoft Edge no Windows 11 24H2/25H2+:
+  * Passa argumentos oficiais completos (--uninstall --msedge --channel=stable
+    --system-level --force-uninstall) com flag EdgeUpdateDev\AllowUninstall e
+    fallback cirúrgico apenas para o navegador (msedge.exe, atalhos e registro
+    do navegador), preservando 100% WebView2 Runtime, EdgeCore e EdgeUpdate.
+  * Política de bloqueio de reinstalação agora bloqueia apenas o GUID do
+    navegador Edge ({56EB18F8-...}), mantendo o WebView2 atualizando normalmente.
 
 NOVIDADES DA VERSÃO 7.0.3.2 (PREVIEW 3.2):
 - Nova aba dedicada "Scripts (.ps1/.bat)" em Controle:
