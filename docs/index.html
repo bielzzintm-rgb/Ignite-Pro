@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ignite Pro 7.0 — Otimizador Nativo para Windows 10 &amp; 11</title>
+  <meta name="description" content="Baixe o instalador oficial do Ignite Pro 7.0 para Windows 10/11 x64. Desempenho real, telemetria sem driver de kernel, Modo Gamer reversível, Reparo do Windows (DISM/SFC) e conformidade LGPD." />
+  <link rel="icon" type="image/svg+xml" href="assets/logo.svg" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="ambient-bg" aria-hidden="true">
+    <div class="orb orb-crimson"></div>
+    <div class="orb orb-violet"></div>
+  </div>
+
+  <!-- Top Navigation -->
+  <header class="navbar">
+    <div class="container nav-inner">
+      <a href="#top" class="brand">
+        <img src="assets/logo.svg" alt="Ignite Pro" class="brand-logo" width="32" height="32" />
+        <span class="brand-name">Ignite Pro</span>
+        <span class="brand-tag">7.0</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Navegação principal">
+        <a href="#recursos">Recursos</a>
+        <a href="#galeria">Galeria</a>
+        <a href="#como-funciona">Como Funciona</a>
+        <a href="#por-que">Por que Criamos</a>
+        <a href="#seguranca">Segurança &amp; LGPD</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+
+      <a class="btn btn-primary btn-sm js-download-link"
+         href="https://github.com/bielzzintm-rgb/Ignite-Pro/releases/latest/download/IgnitePro-7.0-Preview3-Setup-x64.exe">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        Baixar .exe
+      </a>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero Section -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="hero-pill">
+            <span class="dot"></span>
+            <span id="live-version-pill">Versão v7.0.3.6 • Windows 10 &amp; 11 (x64) • 100% Gratuito</span>
+          </div>
+
+          <h1>Desempenho Real no Windows. <span class="gradient-text">Sem Driver Invasivo.</span></h1>
+
+          <p class="hero-lead">
+            O <strong>Ignite Pro 7.0</strong> é um otimizador de desempenho e central gamer nativo em C# WPF.
+            Monitore seu hardware com precisão real, ative desempenho máximo reversível, desinstale apps e o Microsoft Edge
+            sem quebrar o WebView2, repare o Windows (DISM/SFC) e rode seus scripts — tudo com
+            <strong>zero telemetria</strong> e <strong>atualizações verificadas por SHA-256</strong>.
+          </p>
+
+          <div class="hero-actions">
+            <a class="btn btn-primary btn-lg js-download-link"
+               id="hero-download-btn"
+               href="https://github.com/bielzzintm-rgb/Ignite-Pro/releases/latest/download/IgnitePro-7.0-Preview3-Setup-x64.exe">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span>Baixar Instalador Oficial (.exe)</span>
+            </a>
+
+            <a class="btn btn-ghost btn-lg" href="#galeria">
+              Ver Telas Reais
+            </a>
+          </div>
+
+          <div class="download-meta">
+            <span class="meta-item">
+              <strong>Arquivo único:</strong> <span id="live-filename">IgnitePro-7.0-Preview3-Setup-x64.exe</span>
+            </span>
+            <span class="meta-sep">•</span>
+            <span class="meta-item">
+              <strong>Tamanho:</strong> <span id="live-size">~262 KB</span>
+            </span>
+            <span class="meta-sep">•</span>
+            <span class="meta-item">
+              <strong>Requisito:</strong> .NET Framework 4.8+
+            </span>
+          </div>
+
+          <div class="sha-bar">
+            <span class="sha-label">SHA-256</span>
+            <code id="live-sha">DBF4BC2DD97733A46E143F05535A0393B01BD4FE6C1307EDAAADE070E57D6137</code>
+            <button type="button" class="sha-copy-btn" id="copy-sha-btn">Copiar</button>
+          </div>
+        </div>
+
+        <!-- Interactive Hero Showcase -->
+        <div class="hero-showcase">
+          <div class="window-shell">
+            <div class="showcase-tabs" role="tablist" aria-label="Alternar prévia do aplicativo">
+              <button class="showcase-tab active" data-src="assets/dashboard-escuro.png" data-caption="Dashboard — Telemetria Real em Tempo Real (Tema Escuro)">Dashboard Escuro</button>
+              <button class="showcase-tab" data-src="assets/dashboard-gamer.png" data-caption="Modo Gamer Global — Desempenho Máximo Reversível">Modo Gamer</button>
+              <button class="showcase-tab" data-src="assets/desinstalar-apps.png" data-caption="Desinstalar Apps &amp; Microsoft Edge com Logos Reais Nativas">Apps &amp; Edge</button>
+              <button class="showcase-tab" data-src="assets/reparo-windows.png" data-caption="Reparo do Windows — DISM, SFC, Rede e Disco">Reparo Windows</button>
+              <button class="showcase-tab" data-src="assets/scripts-executor.png" data-caption="Executor de Scripts (.ps1 / .bat) — Console ao Vivo">Scripts .ps1/.bat</button>
+            </div>
+            <div class="showcase-stage">
+              <img id="hero-preview-img"
+                   src="assets/dashboard-escuro.png"
+                   alt="Interface real do Ignite Pro 7.0 no Windows 11"
+                   loading="eager" />
+              <button type="button" class="zoom-hint" id="hero-zoom-btn" title="Ampliar captura">Ampliar tela</button>
+            </div>
+            <div class="showcase-caption" id="hero-preview-caption">
+              Dashboard — Telemetria Real em Tempo Real (Tema Escuro)
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Trust Metrics Bar -->
+      <div class="container">
+        <div class="trust-strip">
+          <div class="trust-item">
+            <div class="trust-num">13</div>
+            <div class="trust-label">Telas dedicadas e organizadas em 4 categorias</div>
+          </div>
+          <div class="trust-item">
+            <div class="trust-num">0</div>
+            <div class="trust-label">Drivers de kernel ou injeção em jogos (100% seguro com anti-cheat)</div>
+          </div>
+          <div class="trust-item">
+            <div class="trust-num">100%</div>
+            <div class="trust-label">Offline por padrão e conforme a LGPD (Lei nº 13.709/2018)</div>
+          </div>
+          <div class="trust-item">
+            <div class="trust-num">55 / 55</div>
+            <div class="trust-label">Testes automatizados de integridade, reversão e segurança D36</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Core Features -->
+    <section class="section" id="recursos">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">O QUE ELE FAZ</span>
+          <h2>Tudo o que seu PC precisa, separado de forma limpa</h2>
+          <p>Sem menus escondidos ou sub-abas confusas. Cada função tem sua própria tela especializada, explicações claras em português e controle reversível.</p>
+        </div>
+
+        <div class="features-grid">
+          <article class="feature-card">
+            <div class="f-icon">⚡</div>
+            <h3>Modo Gamer de Desempenho Máximo</h3>
+            <p>Ativa o plano <em>Ignite Máximo</em> (100% dos núcleos desestacionados, Turbo Boost Agressivo, clock sem teto artificial na tomada, PCIe ASPM e USB Suspend desligados) e aplica EcoQoS em apps de fundo. Funciona no tema Vermelho, Escuro ou Claro.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="f-icon">📊</div>
+            <h3>Telemetria Real Sem Driver</h3>
+            <p>Lê clock boost verdadeiro de CPU (<code>% Processor Performance</code>), RAM ativa + Standby Cache, VRAM global da GPU (DXGI/PDH), temperatura nativa WDDM (<code>D3DKMTQueryAdapterInfo</code>) e Ping ICMP/Jitter — sem instalar driver invasivo.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="f-icon">🧹</div>
+            <h3>Desinstalar Apps &amp; Microsoft Edge</h3>
+            <p>Exibe todos os programas Desktop (Win32/MSI) e apps da Loja (UWP) com suas <strong>logos reais nativas</strong>. Remove apenas o navegador Microsoft Edge mantendo 100% intactos o <strong>WebView2 Runtime</strong>, <code>EdgeCore</code> e <code>EdgeUpdate</code>.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="f-icon">🛠️</div>
+            <h3>Reparo Oficial do Windows</h3>
+            <p>Central dedicada com ferramentas oficiais do <code>System32</code>: Reparo Completo em 1 clique (<code>DISM /RestoreHealth</code> + <code>sfc /scannow</code>), <code>CheckHealth</code>, <code>ScanHealth</code>, limpeza WinSxS, Flush DNS, Reset Winsock/TCP-IP, <code>chkdsk</code> e logs CBS/DISM.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="f-icon">💻</div>
+            <h3>Executor de Scripts (.ps1 / .bat)</h3>
+            <p>Ambiente 100% limpo (sem scripts pré-selecionados) para escrever, colar ou importar seus próprios arquivos PowerShell (<code>.ps1</code>) ou Batch (<code>.bat</code>), executar sob demanda e acompanhar a saída ao vivo no console integrado.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="f-icon">🔄</div>
+            <h3>Diário Transacional v2 + Atualizador</h3>
+            <p>Antes de alterar qualquer ajuste no Windows, o Ignite Pro registra o estado anterior com checksum SHA-256 e backup <code>.bak</code> para desfazer com segurança. Atualizações futuras chegam direto pelo botão interno <strong>Verificar Atualizações</strong>.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Visual Gallery -->
+    <section class="section section-alt" id="galeria">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">CAPTURAS REAIS NO WINDOWS 11</span>
+          <h2>Veja o Ignite Pro por dentro antes de instalar</h2>
+          <p>Todas as imagens abaixo foram capturadas diretamente do aplicativo real rodando no Windows 11. Clique em qualquer tela para ampliar.</p>
+        </div>
+
+        <div class="gallery-grid">
+          <figure class="gallery-card" data-full="assets/dashboard-escuro.png" data-title="Dashboard — Telemetria Real (Tema Escuro)">
+            <img src="assets/dashboard-escuro.png" alt="Dashboard Tema Escuro" loading="lazy" />
+            <figcaption><strong>Dashboard (Tema Escuro)</strong><span>CPU boost real, RAM, GPU WDDM e Ping ICMP</span></figcaption>
+          </figure>
+
+          <figure class="gallery-card" data-full="assets/dashboard-claro.png" data-title="Dashboard — Alto Contraste (Tema Claro)">
+            <img src="assets/dashboard-claro.png" alt="Dashboard Tema Claro" loading="lazy" />
+            <figcaption><strong>Dashboard (Tema Claro)</strong><span>Visual limpo de alto contraste para uso diurno</span></figcaption>
+          </figure>
+
+          <figure class="gallery-card" data-full="assets/dashboard-gamer.png" data-title="Modo Gamer Global — Tema Vermelho Carmesim">
+            <img src="assets/dashboard-gamer.png" alt="Dashboard Modo Gamer" loading="lazy" />
+            <figcaption><strong>Modo Gamer Global</strong><span>Tema carmesim opcional ou livre em Escuro/Claro</span></figcaption>
+          </figure>
+
+          <figure class="gallery-card" data-full="assets/desinstalar-apps.png" data-title="Desinstalar Apps &amp; Microsoft Edge com Logos Reais">
+            <img src="assets/desinstalar-apps.png" alt="Desinstalar Apps com Logos Reais" loading="lazy" />
+            <figcaption><strong>Desinstalar Apps &amp; Edge</strong><span>Logos nativas + remoção do Edge preservando WebView2</span></figcaption>
+          </figure>
+
+          <figure class="gallery-card" data-full="assets/reparo-windows.png" data-title="Reparo do Windows — DISM, SFC, Rede e Disco">
+            <img src="assets/reparo-windows.png" alt="Reparo do Windows" loading="lazy" />
+            <figcaption><strong>Reparo do Windows</strong><span>DISM, sfc /scannow, Flush DNS, Winsock, chkdsk e logs</span></figcaption>
+          </figure>
+
+          <figure class="gallery-card" data-full="assets/scripts-executor.png" data-title="Executor de Scripts (.ps1 / .bat)">
+            <img src="assets/scripts-executor.png" alt="Executor de Scripts" loading="lazy" />
+            <figcaption><strong>Scripts (.ps1 / .bat)</strong><span>Editor limpo, importar arquivo e console ao vivo</span></figcaption>
+          </figure>
+
+          <figure class="gallery-card" data-full="assets/energia-cpu.png" data-title="Energia &amp; CPU — Matriz de Núcleos ao Vivo">
+            <img src="assets/energia-cpu.png" alt="Energia e CPU" loading="lazy" />
+            <figcaption><strong>Energia &amp; CPU</strong><span>Matriz ao vivo por núcleo lógico + controles powrprof.dll</span></figcaption>
+          </figure>
+
+          <figure class="gallery-card" data-full="assets/config-lgpd.png" data-title="Configurações — Atualizações Verificadas &amp; LGPD">
+            <img src="assets/config-lgpd.png" alt="Configurações e LGPD" loading="lazy" />
+            <figcaption><strong>Atualizações &amp; LGPD</strong><span>Verificação sob demanda (SHA-256) e controle dos seus dados</span></figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- How It Works -->
+    <section class="section" id="como-funciona">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">PASSO A PASSO</span>
+          <h2>Como o Ignite Pro funciona na prática</h2>
+          <p>Do clique no download até futuras atualizações, tudo foi desenhado para ser simples, rápido e transparente.</p>
+        </div>
+
+        <div class="steps-grid">
+          <div class="step-card">
+            <div class="step-num">01</div>
+            <h3>Baixe somente o instalador (.exe)</h3>
+            <p>Clique no botão de download nesta página para baixar apenas o arquivo leve de ~262 KB. Sem pastas ZIP enormes, sem gerenciadores extras e sem programas indesejados embutidos.</p>
+          </div>
+          <div class="step-card">
+            <div class="step-num">02</div>
+            <h3>Instale do seu jeito em segundos</h3>
+            <p>Escolha a pasta de instalação e os atalhos que preferir. Nenhuma configuração do seu Windows é alterada durante a instalação. Ao concluir, clique em <em>Executar o Ignite Pro agora</em>.</p>
+          </div>
+          <div class="step-card">
+            <div class="step-num">03</div>
+            <h3>Otimize com reversão e atualize em 1 clique</h3>
+            <p>Toda alteração pode ser desfeita na aba <strong>Histórico</strong>. Quando novas versões saírem, basta clicar em <strong>Configurações → Verificar Atualizações</strong> para baixar, conferir o SHA-256 e atualizar mantendo seus perfis.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Why It Was Built -->
+    <section class="section section-alt" id="por-que">
+      <div class="container why-grid">
+        <div class="why-copy">
+          <span class="eyebrow">POR QUE FOI CRIADO</span>
+          <h2>Criado para acabar com “otimizadores mágicos” que quebram o Windows</h2>
+          <p>
+            A maioria dos programas de otimização para Windows promete milagres enquanto instala drivers de kernel arriscados,
+            desativa recursos críticos como Windows Update, Defender ou WebView2, aplica alterações irreversíveis no registro
+            ou coleta telemetria oculta em segundo plano.
+          </p>
+          <p>
+            O <strong>Ignite Pro 7.0</strong> nasceu com a filosofia oposta: entregar <strong>desempenho real baseado em APIs oficiais da Microsoft</strong>
+            (<code>powrprof.dll</code>, <code>advapi32.dll</code>, <code>D3DKMT</code>, <code>EcoQoS</code>, <code>DISM</code> e <code>SFC</code>),
+            explicando em português claro o que cada peça do seu computador faz e dando a você controle absoluto para reverter ou desinstalar tudo sem deixar rastros.
+          </p>
+        </div>
+
+        <div class="why-compare">
+          <div class="compare-card">
+            <h3>Pilares do Ignite Pro 7.0</h3>
+            <ul class="check-list">
+              <li><strong>Nativo e Leve:</strong> desenvolvido em C# WPF x64 sem Electron nem consumo excessivo de RAM.</li>
+              <li><strong>100% Seguro com Anti-Cheat:</strong> zero drivers de kernel e zero injeção em processos de jogos.</li>
+              <li><strong>Remoção Inteligente:</strong> desinstala apenas o navegador Edge sem danificar aplicativos que dependem do WebView2.</li>
+              <li><strong>Explicação Real do Seu PC:</strong> aba <em>Meu Computador (Peças)</em> + <em>Wiki</em> pesquisável integrada.</li>
+              <li><strong>Desinstalação Tranquila (LGPD):</strong> assistente dedicado que permite manter ou apagar completamente seus dados locais.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Security & LGPD -->
+    <section class="section" id="seguranca">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">SEGURANÇA, PRIVACIDADE &amp; CONFORMIDADE</span>
+          <h2>Transparência total sob a LGPD (Lei nº 13.709/2018)</h2>
+          <p>Projetado desde a primeira linha sob os princípios de <em>Privacy by Design</em> e privilégio mínimo.</p>
+        </div>
+
+        <div class="security-grid">
+          <div class="sec-card">
+            <h4>Zero Telemetria Externa</h4>
+            <p>O app roda 100% offline por padrão. Nenhum dado pessoal, e-mail, IP, nome de usuário ou ID de hardware é enviado para fora do seu PC.</p>
+          </div>
+          <div class="sec-card">
+            <h4>Atualização Criptografada (SHA-256)</h4>
+            <p>A verificação de atualizações só acontece quando você clica no botão. O download exige HTTPS TLS 1.2+ e conferência obrigatória de hash SHA-256 — pacotes adulterados são descartados imediatamente.</p>
+          </div>
+          <div class="sec-card">
+            <h4>Privilégio Mínimo (asInvoker)</h4>
+            <p>A interface nunca roda elevada permanentemente. A solicitação UAC aparece apenas para a ação administrativa específica que você confirmar.</p>
+          </div>
+          <div class="sec-card">
+            <h4>Aviso Honesto sobre SmartScreen</h4>
+            <p>Por ser uma versão independente gratuita sem certificado comercial EV/OV pago, o Windows SmartScreen pode exibir um aviso na primeira execução. Você pode conferir o SHA-256 acima antes de executar.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section class="section section-alt" id="faq">
+      <div class="container faq-wrap">
+        <div class="section-head">
+          <span class="eyebrow">DÚVIDAS FREQUENTES</span>
+          <h2>Perguntas Frequentes</h2>
+        </div>
+
+        <details class="faq-item" open>
+          <summary>Ao clicar em Baixar, ele baixa só o instalador do app ou a pasta inteira?</summary>
+          <p>Baixa <strong>somente o arquivo único do instalador oficial</strong> (<code>IgnitePro-7.0-Preview3-Setup-x64.exe</code>, ~262 KB). Basta abrir, escolher a pasta e concluir — ele já vem conectado ao canal oficial de atualizações futuras.</p>
+        </details>
+
+        <details class="faq-item">
+          <summary>Como recebo as próximas atualizações depois de instalar?</summary>
+          <p>Você não precisa baixar manualmente de novo. Basta abrir o Ignite Pro e ir em <strong>Configurações → Atualizações &amp; LGPD → Verificar Atualizações</strong>. Se houver versão nova, ele baixa, valida o hash SHA-256 e atualiza mantendo suas configurações e perfis.</p>
+        </details>
+
+        <details class="faq-item">
+          <summary>Posso usar o Modo Gamer mantendo o tema Escuro ou Claro?</summary>
+          <p>Sim! Você pode alternar livremente para o tema <strong>Escuro</strong> ou <strong>Claro</strong> no seletor do rodapé (ou desativar <em>Tema Vermelho no Modo Gamer</em> em Configurações) sem desligar o desempenho máximo.</p>
+        </details>
+
+        <details class="faq-item">
+          <summary>Desinstalar o Microsoft Edge vai quebrar outros programas do Windows?</summary>
+          <p>Não. O Ignite Pro remove exclusivamente o navegador (<code>msedge.exe</code>, atalhos e registro de navegador) e preserva 100% o <strong>WebView2 Runtime</strong>, <code>EdgeCore</code> e <code>EdgeUpdate</code> usados por outros aplicativos.</p>
+        </details>
+
+        <details class="faq-item">
+          <summary>Por que o Windows SmartScreen pode mostrar um aviso ao abrir o instalador?</summary>
+          <p>O Windows exibe o aviso azul do SmartScreen para executáveis novos que não possuem assinatura digital comercial paga (EV/OV). Para instalar, clique em <strong>Mais informações → Executar assim mesmo</strong>. Sempre confira o hash SHA-256 exibido nesta página.</p>
+        </details>
+
+        <details class="faq-item">
+          <summary>Consigo desinstalar o Ignite Pro facilmente se não quiser mais usar?</summary>
+          <p>Sim. Ele inclui um assistente de desinstalação dedicado pelo Painel de Controle ou Menu Iniciar que remove o aplicativo por completo e ainda pergunta se você deseja preservar ou apagar seus dados locais (<code>%LOCALAPPDATA%\IgnitePro7</code>).</p>
+        </details>
+      </div>
+    </section>
+
+    <!-- Bottom CTA -->
+    <section class="cta-banner">
+      <div class="container">
+        <div class="cta-box">
+          <h2>Pronto para deixar seu Windows mais leve, limpo e rápido?</h2>
+          <p>Baixe agora o instalador oficial único (.exe) — já preparado com atualizações verificadas por SHA-256.</p>
+          <a class="btn btn-primary btn-lg js-download-link"
+             href="https://github.com/bielzzintm-rgb/Ignite-Pro/releases/latest/download/IgnitePro-7.0-Preview3-Setup-x64.exe">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            Baixar Ignite Pro 7.0 (<span class="js-version-inline">v7.0.3.6</span>)
+          </a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img src="assets/logo.svg" alt="Ignite Pro" width="24" height="24" />
+        <span><strong>Ignite Pro 7.0</strong> — PC System Optimizer para Windows 10 &amp; 11 (x64)</span>
+      </div>
+      <div class="footer-note">
+        100% Gratuito • Sem Telemetria • Conformidade LGPD (Lei nº 13.709/2018)
+      </div>
+    </div>
+  </footer>
+
+  <!-- Full-Resolution Lightbox Modal -->
+  <div class="lightbox" id="lightbox" aria-hidden="true" role="dialog" aria-label="Visualizador de imagem">
+    <button type="button" class="lb-close" id="lb-close" aria-label="Fechar">✕</button>
+    <div class="lb-content">
+      <img id="lb-img" src="" alt="" />
+      <p id="lb-caption"></p>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
