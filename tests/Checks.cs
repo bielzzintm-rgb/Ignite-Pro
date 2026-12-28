@@ -25,7 +25,7 @@ class Checks
         Check(!Allowed("Spooler"), "Impressão preservada");
         Check(!Allowed("Microsoft.DesktopAppInstaller"), "Instalador protegido");
         Check(!Allowed("Microsoft.VCLibs.140.00"), "Bibliotecas preservadas");
-        Check(Apps.Count == 16, "Catálogo com 16 apps");
+        Check(Apps.Count >= 25, "Catálogo expandido com 25+ apps bloatware");
         Check(Apps.Keys.Count(x => Default(x, 0)) == 3, "Perfil básico");
         Check(!Default("Microsoft.GamingApp", 0), "Xbox desmarcado");
         Check(!Default("Microsoft.MicrosoftStickyNotes", 2), "Notas desmarcadas");
@@ -50,6 +50,7 @@ class Checks
         // --- P0 #4 Strict Elevation Allowlist & Power/Service/DNS Validation ---
         Check(AllowedElevationActions.Contains("gamer_on") && AllowedElevationActions.Contains("gamer_off"), "Broker permite gamer_on/gamer_off");
         Check(AllowedElevationActions.Contains("edge_uninstall") && AllowedElevationActions.Contains("edge_block_reinstall"), "Broker permite edge_uninstall e edge_block_reinstall");
+        Check(AllowedElevationActions.Contains("memory_clean") && AllowedElevationActions.Contains("debloat_tweak"), "Broker permite memory_clean e debloat_tweak");
         Check(!AllowedElevationActions.Contains("cmd") && !AllowedElevationActions.Contains("shell"), "Broker bloqueia shell livre");
         Check(ValidPowerValue("CPMINCORES", 100) && !ValidPowerValue("CPMINCORES", 150), "Validação CPMINCORES 0..100");
         Check(ValidPowerValue("PERFBOOSTMODE", 2) && !ValidPowerValue("PERFBOOSTMODE", 9), "Validação PERFBOOSTMODE 0..6");
@@ -165,6 +166,17 @@ class Checks
             File.AppendAllText(fakeSetup, "TAMPERED_BYTE");
             Check(!UpdateService.VerifySha256File(fakeSetup, realHash),
                 "D36: Verificação criptográfica SHA-256 REJEITA pacote adulterado");
+
+            // --- v7.0.5.0 History Clear Errors & Clear All Tests ---
+            var errEntry = store2.RecordIntent("test_err", "change", "Teste Erro", "String", "0", "1", "User", "b9", 1);
+            store2.Complete(errEntry, "0", "Falhou");
+            int clearedErrs = store2.ClearErrorEntries();
+            Check(clearedErrs >= 1 && !store2.Entries.Any(x => x.Status == "Falhou"),
+                "Histórico: Apagar Erros remove entradas com falha preservando aplicadas");
+
+            int clearedAll = store2.ClearAllEntries();
+            Check(clearedAll >= 1 && store2.Entries.Count == 0 && !File.Exists(jPath) && !File.Exists(jPath + ".bak"),
+                "Histórico: Limpar Todo o Histórico remove entradas e libera espaço em disco");
         }
         finally
         {
