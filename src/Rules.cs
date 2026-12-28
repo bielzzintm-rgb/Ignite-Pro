@@ -5,9 +5,9 @@ using System.Text.RegularExpressions;
 
 public static class Rules
 {
-    public const string AppVersion = "7.0.4.0";
+    public const string AppVersion = "7.0.5.0";
     public const string DisplayVersion = "7.0";
-    public const string CatalogVersion = "2026.12.28-r4";
+    public const string CatalogVersion = "2026.12.28-r5";
     public const string Plan = "366ba081-540b-41f0-8485-51edda278bc1";
 
     // Official Windows Power Plan & Subgroup GUIDs
@@ -44,6 +44,7 @@ public static class Rules
         {"Microsoft.MicrosoftSolitaireCollection", "Solitaire"},
         {"Microsoft.BingWeather", "Clima"},
         {"Microsoft.Getstarted", "Dicas"},
+        {"Microsoft.GetHelp", "Obter Ajuda"},
         {"Microsoft.WindowsFeedbackHub", "Hub de Comentários"},
         {"Microsoft.MicrosoftOfficeHub", "Microsoft 365 Hub"},
         {"Microsoft.ZuneMusic", "Media Player"},
@@ -53,6 +54,14 @@ public static class Rules
         {"Microsoft.WindowsMaps", "Mapas"},
         {"Microsoft.People", "Pessoas"},
         {"Microsoft.PowerAutomateDesktop", "Power Automate"},
+        {"Microsoft.549981C3F5F10", "Cortana"},
+        {"Microsoft.SkypeApp", "Skype"},
+        {"Microsoft.Todos", "Microsoft To Do"},
+        {"Microsoft.OutlookForWindows", "Novo Outlook"},
+        {"Microsoft.YourPhone", "Vincular ao Celular"},
+        {"Microsoft.WindowsAlarms", "Relógio e Alarmes"},
+        {"Microsoft.WindowsSoundRecorder", "Gravador de Voz"},
+        {"Microsoft.BingSearch", "Pesquisa Bing"},
         {"Microsoft.GamingApp", "Xbox"},
         {"Microsoft.XboxApp", "Xbox Console Companion"}
     };
@@ -64,6 +73,7 @@ public static class Rules
         {"Microsoft.MicrosoftSolitaireCollection", "Coleção de jogos de cartas"},
         {"Microsoft.BingWeather", "Previsão do tempo MSN"},
         {"Microsoft.Getstarted", "Dicas iniciais do Windows"},
+        {"Microsoft.GetHelp", "Assistente de suporte Microsoft"},
         {"Microsoft.WindowsFeedbackHub", "Envio de comentários à Microsoft"},
         {"Microsoft.MicrosoftOfficeHub", "Atalho web do Microsoft 365"},
         {"Microsoft.ZuneMusic", "Reprodutor de mídia nativo"},
@@ -73,6 +83,14 @@ public static class Rules
         {"Microsoft.WindowsMaps", "Mapas do Windows"},
         {"Microsoft.People", "Aplicativo de contatos"},
         {"Microsoft.PowerAutomateDesktop", "Automação de fluxo desktop"},
+        {"Microsoft.549981C3F5F10", "Assistente legada Cortana"},
+        {"Microsoft.SkypeApp", "Mensageiro Skype pré-instalado"},
+        {"Microsoft.Todos", "Lista de tarefas Microsoft To Do"},
+        {"Microsoft.OutlookForWindows", "Cliente web do Novo Outlook"},
+        {"Microsoft.YourPhone", "Integração em segundo plano com celular"},
+        {"Microsoft.WindowsAlarms", "App de alarmes e cronômetro"},
+        {"Microsoft.WindowsSoundRecorder", "Gravador de áudio básico"},
+        {"Microsoft.BingSearch", "Integração de busca web Bing"},
         {"Microsoft.GamingApp", "Xbox / Game Pass — nunca pré-marcado"},
         {"Microsoft.XboxApp", "Xbox Console Companion — nunca pré-marcado"}
     };
@@ -149,7 +167,8 @@ public static class Rules
         "plan", "power_ac", "gamer_on", "gamer_off",
         "service_mode", "service_start", "service_stop",
         "dns_set", "dns_dhcp",
-        "edge_uninstall", "edge_block_reinstall"
+        "edge_uninstall", "edge_block_reinstall",
+        "memory_clean", "debloat_tweak"
     };
 
     public static bool Allowed(string id) =>
