@@ -20,10 +20,10 @@ using Forms = System.Windows.Forms;
 using static Engine;
 using static Rules;
 
-[assembly: System.Reflection.AssemblyVersion("7.0.4.0")]
-[assembly: System.Reflection.AssemblyFileVersion("7.0.4.0")]
+[assembly: System.Reflection.AssemblyVersion("7.0.5.0")]
+[assembly: System.Reflection.AssemblyFileVersion("7.0.5.0")]
 [assembly: System.Reflection.AssemblyProduct("Ignite Pro")]
-[assembly: System.Reflection.AssemblyTitle("Ignite Pro 7.0 (v7.0.4.0)")]
+[assembly: System.Reflection.AssemblyTitle("Ignite Pro 7.0 (v7.0.5.0)")]
 
 public enum AppPage
 {
@@ -33,14 +33,15 @@ public enum AppPage
     MemoryCleaner = 3,
     DiskOptimizer = 4,
     Drivers = 5,
-    UninstallApps = 6,
-    Processes = 7,
-    Services = 8,
-    Startup = 9,
-    WindowsRepair = 10,
-    ScriptRunner = 11,
-    History = 12,
-    Settings = 13
+    Debloat = 6,
+    UninstallApps = 7,
+    Processes = 8,
+    Services = 9,
+    Startup = 10,
+    WindowsRepair = 11,
+    ScriptRunner = 12,
+    History = 13,
+    Settings = 14
 }
 
 public partial class MainWindow : Window
@@ -61,6 +62,7 @@ public partial class MainWindow : Window
         ("SISTEMA & APPS", new[]
         {
             (AppPage.Drivers, "driver", "Drivers (WHQL)"),
+            (AppPage.Debloat, "debloat", "Debloat"),
             (AppPage.UninstallApps, "apps", "Desinstalar Apps"),
             (AppPage.Processes, "processes", "Processos"),
             (AppPage.Services, "services", "Serviços"),
@@ -79,7 +81,6 @@ public partial class MainWindow : Window
     private AppTheme _theme = AppTheme.Dark;
     private AppTheme _themeBeforeGamer = AppTheme.Dark;
     private ThemePalette _pal;
-    private int _debloatProfile;
     private int _generation;
     private bool _busy;
     private bool _reading;
@@ -198,7 +199,7 @@ public partial class MainWindow : Window
                 var win = new MainWindow(captureDir);
                 app.DispatcherUnhandledException += (s, e) =>
                 {
-                    MessageBox.Show("Operação interrompida: " + e.Exception.Message, "Ignite Pro", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    IgniteDialog.ShowWarning(win, win._pal, "Operação interrompida: " + e.Exception.Message, "Ignite Pro • Aviso");
                     e.Handled = true;
                 };
                 if (args.Contains("--tray") && string.IsNullOrEmpty(captureDir))
@@ -254,7 +255,7 @@ public partial class MainWindow : Window
             if (_busy)
             {
                 e.Cancel = true;
-                MessageBox.Show(this, "Aguarde a operação atual terminar ou clique em Cancelar antes de fechar.", "Ignite Pro");
+                IgniteDialog.ShowWarning(this, _pal, "Aguarde a operação atual terminar ou clique em Cancelar antes de fechar.", "Ignite Pro • Operação em Andamento");
             }
         };
         Closed += (s, e) =>
@@ -351,7 +352,8 @@ public partial class MainWindow : Window
             var menu = new Forms.ContextMenuStrip();
             menu.Items.Add("Abrir Ignite Pro", null, (s, e) => RestoreFromTray());
             menu.Items.Add("Modo Gamer", null, (s, e) => { RestoreFromTray(); Navigate(AppPage.GamingMode); });
-            menu.Items.Add("Desinstalar Apps & Edge", null, (s, e) => { RestoreFromTray(); Navigate(AppPage.UninstallApps); });
+            menu.Items.Add("Debloat Completo", null, (s, e) => { RestoreFromTray(); Navigate(AppPage.Debloat); });
+            menu.Items.Add("Desinstalar Apps", null, (s, e) => { RestoreFromTray(); Navigate(AppPage.UninstallApps); });
             menu.Items.Add("-");
             menu.Items.Add("Sair", null, (s, e) => Close());
             _tray.ContextMenuStrip = menu;
@@ -596,17 +598,17 @@ public partial class MainWindow : Window
         brandWrap.Children.Add(new Border { Height = 1, Background = _pal.Divider, Margin = new Thickness(0, 0, 0, 4) });
         sideDock.Children.Add(brandWrap);
 
-        // Categorized Navigation Sections (Scrollable if small height)
-        var navStack = new StackPanel { Margin = new Thickness(0, 2, 0, 6) };
+        // Categorized Navigation Sections (fits all 15 screens cleanly without scrollbar at 1210x658!)
+        var navStack = new StackPanel { Margin = new Thickness(0, 1, 0, 4) };
         foreach (var group in NavGroups)
         {
             navStack.Children.Add(new TextBlock
             {
                 Text = group.section,
                 Foreground = _pal.TextMuted,
-                FontSize = 8.8,
+                FontSize = 8.5,
                 FontWeight = FontWeights.Bold,
-                Margin = new Thickness(18, 3, 10, 0),
+                Margin = new Thickness(18, 2.5, 10, 0),
                 Opacity = 0.78
             });
             foreach (var item in group.items)
@@ -679,6 +681,7 @@ public partial class MainWindow : Window
             case AppPage.MemoryCleaner: BuildMemoryCleanerPage(); break;
             case AppPage.DiskOptimizer: BuildDiskOptimizerPage(); break;
             case AppPage.Drivers: BuildDriversPage(); break;
+            case AppPage.Debloat: BuildDebloatPage(); break;
             case AppPage.UninstallApps: BuildUninstallAppsPage(); break;
             case AppPage.Processes: BuildProcessesPage(); break;
             case AppPage.Services: BuildServicesPage(); break;
@@ -725,13 +728,13 @@ public partial class MainWindow : Window
 
     private Button MakeNavItem(string iconKey, string label, bool active, Action onClick)
     {
-        var host = new Grid { Height = 25 };
+        var host = new Grid { Height = 23.5 };
         if (active)
         {
             host.Children.Add(new Border
             {
                 Width = 3.5,
-                Height = 16,
+                Height = 15,
                 CornerRadius = new CornerRadius(0, 3, 3, 0),
                 Background = _pal.Accent,
                 HorizontalAlignment = HorizontalAlignment.Left,
@@ -750,7 +753,7 @@ public partial class MainWindow : Window
         {
             Text = label,
             Foreground = active ? _pal.NavActiveText : _pal.TextSecondary,
-            FontSize = 12.5,
+            FontSize = 12,
             FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal,
             Margin = new Thickness(10, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center
@@ -761,7 +764,7 @@ public partial class MainWindow : Window
         {
             Background = active ? _pal.NavActiveBg : Brushes.Transparent,
             CornerRadius = new CornerRadius(6),
-            Margin = new Thickness(8, 1, 10, 1),
+            Margin = new Thickness(8, 0.5, 10, 0.5),
             Child = host
         };
 
@@ -1158,13 +1161,29 @@ public partial class MainWindow : Window
         finally { _reading = false; }
     }
 
-    private bool AskConfirm(string msg, string title = "Ignite Pro • Confirmar") =>
-        MessageBox.Show(this, msg, title, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+    private bool AskConfirm(string msg, string title = "Ignite Pro • Confirmar", string confirmLabel = "Confirmar", bool danger = false) =>
+        IgniteDialog.AskConfirm(this, _pal, msg, title, confirmLabel, "Cancelar", danger);
 
     private void Notify(string msg, string title = "Ignite Pro")
     {
         if (_notifications)
-            MessageBox.Show(this, msg, title, MessageBoxButton.OK, MessageBoxImage.Information);
+            IgniteDialog.ShowInfo(this, _pal, msg, title);
+    }
+
+    private void NotifySuccess(string msg, string title = "Ignite Pro • Concluído")
+    {
+        if (_notifications)
+            IgniteDialog.ShowSuccess(this, _pal, msg, title);
+    }
+
+    private void NotifyWarning(string msg, string title = "Ignite Pro • Atenção")
+    {
+        IgniteDialog.ShowWarning(this, _pal, msg, title);
+    }
+
+    private void NotifyError(string msg, string title = "Ignite Pro • Erro")
+    {
+        IgniteDialog.ShowError(this, _pal, msg, title);
     }
 
     private void RunSingleTask(string name, Func<StepOutcome> work) =>
@@ -1211,8 +1230,10 @@ public partial class MainWindow : Window
             BuildShellAndDraw();
 
             var summary = string.Join("\n", results.Select(r => $"• [{TranslateStepStatus(r.Status)}] {r.Name}: {r.Message}"));
-            if (bad > 0 || _notifications)
-                MessageBox.Show(this, summary, bad > 0 ? "Ignite Pro • Confira o resultado" : "Ignite Pro • Resultado", MessageBoxButton.OK, bad > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+            if (bad > 0)
+                IgniteDialog.ShowWarning(this, _pal, summary, "Ignite Pro • Confira o resultado");
+            else if (_notifications)
+                IgniteDialog.ShowSuccess(this, _pal, summary, "Ignite Pro • Resultado");
         }
     }
 
@@ -1229,10 +1250,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private static void LaunchExternal(string target)
+    private void LaunchExternal(string target)
     {
         try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); }
-        catch (Exception ex) { MessageBox.Show("Não foi possível abrir o recurso: " + ex.Message, "Ignite Pro"); }
+        catch (Exception ex) { IgniteDialog.ShowError(this, _pal, "Não foi possível abrir o recurso:\n" + ex.Message, "Ignite Pro"); }
     }
 
     // Automated Visual Capture for All 11 Diversified Screens across Themes!
@@ -1267,7 +1288,9 @@ public partial class MainWindow : Window
             ("21-ReparoWindows-Escuro.png", AppTheme.Dark, AppPage.WindowsRepair),
             ("22-ReparoWindows-Gamer.png", AppTheme.Gamer, AppPage.WindowsRepair),
             ("24-Drivers-Escuro.png", AppTheme.Dark, AppPage.Drivers),
-            ("25-Drivers-Gamer.png", AppTheme.Gamer, AppPage.Drivers)
+            ("25-Drivers-Gamer.png", AppTheme.Gamer, AppPage.Drivers),
+            ("29-Debloat-Aba-Escuro.png", AppTheme.Dark, AppPage.Debloat),
+            ("30-Debloat-Aba-Gamer.png", AppTheme.Gamer, AppPage.Debloat)
         };
 
         foreach (var sh in shots)
@@ -1378,6 +1401,15 @@ public partial class MainWindow : Window
         await Task.Delay(350);
         SaveVisualPngOf(wiz, Path.Combine(outDir, "28-Debloat-Assistente-Interativo.png"));
         wiz.Close();
+
+        // Capture real themed IgniteDialog pop-up (replacing Windows gray MessageBox!)
+        var demoDlg = new IgniteDialog(this, _pal, IgniteDialogKind.Success, "Ignite Pro • Atualizações",
+            "Você já está na versão mais recente do Ignite Pro (v" + Rules.AppVersion + ").\n\nTodas as verificações de integridade SHA-256 e privacidade estão em dia.", "Perfeito");
+        demoDlg.Show();
+        demoDlg.UpdateLayout();
+        await Task.Delay(250);
+        SaveVisualPngOf(demoDlg, Path.Combine(outDir, "31-Popup-Nativo-Tematico.png"));
+        demoDlg.Close();
         _settingsTab = 0;
     }
 
