@@ -20,10 +20,10 @@ using Forms = System.Windows.Forms;
 using static Engine;
 using static Rules;
 
-[assembly: System.Reflection.AssemblyVersion("7.0.3.3")]
-[assembly: System.Reflection.AssemblyFileVersion("7.0.3.3")]
+[assembly: System.Reflection.AssemblyVersion("7.0.3.4")]
+[assembly: System.Reflection.AssemblyFileVersion("7.0.3.4")]
 [assembly: System.Reflection.AssemblyProduct("Ignite Pro")]
-[assembly: System.Reflection.AssemblyTitle("Ignite Pro 7.0 Preview 3.3")]
+[assembly: System.Reflection.AssemblyTitle("Ignite Pro 7.0 Preview 3.4")]
 
 public enum AppPage
 {
@@ -1101,7 +1101,7 @@ public partial class MainWindow : Window
             if (sh.page == AppPage.EnergyCpu) await SampleTelemetryAsync();
             BuildShellAndDraw();
             UpdateLayout();
-            int waitMs = (sh.page == AppPage.UninstallApps || sh.page == AppPage.Services || sh.page == AppPage.Processes) ? 1800 : 450;
+            int waitMs = sh.page == AppPage.UninstallApps ? 4800 : (sh.page == AppPage.Services || sh.page == AppPage.Processes) ? 1800 : 450;
             await Task.Delay(waitMs);
             UpdateLayout();
             SaveVisualPng(Path.Combine(outDir, sh.file));

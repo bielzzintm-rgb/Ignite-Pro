@@ -1,9 +1,15 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 
 public class InstalledAppItem
@@ -15,6 +21,7 @@ public class InstalledAppItem
     public string Kind { get; set; } = "Desktop"; // "Edge", "UWP", "Desktop"
     public string Scope { get; set; } = "Computador";
     public string UninstallCommand { get; set; } = "";
+    public string IconSourcePath { get; set; } = "";
     public string SizeLabel { get; set; } = "";
     public bool IsProtected { get; set; }
     public string ProtectionReason { get; set; } = "";
@@ -26,8 +33,184 @@ public class EdgeStatusInfo
     public bool IsInstalled { get; set; }
     public string Version { get; set; } = "Não instalado";
     public string SetupExePath { get; set; } = "";
+    public string BrowserExePath { get; set; } = "";
     public bool WebView2Present { get; set; }
     public bool ReinstallBlocked { get; set; }
+}
+
+// Native Windows App Logo Extractor (Win32 DisplayIcon/EXE/ICO + UWP AppxManifest PNG) with zero GDI leaks!
+public static class AppIconExtractor
+{
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint ExtractIconEx(string lpszFile, int nIconIndex, IntPtr[] phiconLarge, IntPtr[] phiconSmall, uint nIcons);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool DestroyIcon(IntPtr hIcon);
+
+    private static readonly ConcurrentDictionary<string, ImageSource> Cache = new ConcurrentDictionary<string, ImageSource>(StringComparer.OrdinalIgnoreCase);
+    private static readonly ImageSource MissingSentinel = new DrawingImage();
+
+    static AppIconExtractor() { MissingSentinel.Freeze(); }
+
+    public static ImageSource GetIcon(string iconSpec)
+    {
+        if (string.IsNullOrWhiteSpace(iconSpec)) return null;
+        string key = iconSpec.Trim();
+        var cached = Cache.GetOrAdd(key, LoadIconUncached);
+        return ReferenceEquals(cached, MissingSentinel) ? null : cached;
+    }
+
+    private static ImageSource LoadIconUncached(string spec)
+    {
+        try
+        {
+            ParseIconSpec(spec, out string filePath, out int index);
+            if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return MissingSentinel;
+
+            string ext = Path.GetExtension(filePath).ToLowerInvariant();
+
+            // 1. Direct PNG / BMP / JPG (UWP Appx logos & modern assets)
+            if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp")
+            {
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.DecodePixelWidth = 40;
+                bmp.UriSource = new Uri(filePath, UriKind.Absolute);
+                bmp.EndInit();
+                bmp.Freeze();
+                return bmp;
+            }
+
+            // 2. Direct .ICO file
+            if (ext == ".ico")
+            {
+                try
+                {
+                    using (var ico = new System.Drawing.Icon(filePath, 32, 32))
+                    {
+                        var src = Imaging.CreateBitmapSourceFromHIcon(ico.Handle, Int32Rect.Empty, BitmapSizeOptions.FromWidthAndHeight(32, 32));
+                        src.Freeze();
+                        return src;
+                    }
+                }
+                catch { }
+            }
+
+            // 3. EXE / DLL icon resource via shell32 ExtractIconEx (respects exact ,index!)
+            IntPtr[] large = new IntPtr[1];
+            IntPtr[] small = new IntPtr[1];
+            uint count = ExtractIconEx(filePath, index, large, small, 1);
+            IntPtr hIcon = large[0] != IntPtr.Zero ? large[0] : small[0];
+            try
+            {
+                if (count > 0 && hIcon != IntPtr.Zero)
+                {
+                    var src = Imaging.CreateBitmapSourceFromHIcon(hIcon, Int32Rect.Empty, BitmapSizeOptions.FromWidthAndHeight(32, 32));
+                    src.Freeze();
+                    return src;
+                }
+            }
+            finally
+            {
+                if (large[0] != IntPtr.Zero) DestroyIcon(large[0]);
+                if (small[0] != IntPtr.Zero) DestroyIcon(small[0]);
+            }
+
+            // 4. Fallback: System.Drawing.Icon.ExtractAssociatedIcon
+            using (var assoc = System.Drawing.Icon.ExtractAssociatedIcon(filePath))
+            {
+                if (assoc != null)
+                {
+                    var src = Imaging.CreateBitmapSourceFromHIcon(assoc.Handle, Int32Rect.Empty, BitmapSizeOptions.FromWidthAndHeight(32, 32));
+                    src.Freeze();
+                    return src;
+                }
+            }
+        }
+        catch { }
+        return MissingSentinel;
+    }
+
+    private static void ParseIconSpec(string raw, out string path, out int index)
+    {
+        path = "";
+        index = 0;
+        if (string.IsNullOrWhiteSpace(raw)) return;
+        string s = Environment.ExpandEnvironmentVariables(raw.Trim());
+
+        // Handle quoted path with optional ,index: "C:\Path\App.exe",0
+        if (s.StartsWith("\""))
+        {
+            int endQ = s.IndexOf('"', 1);
+            if (endQ > 1)
+            {
+                path = s.Substring(1, endQ - 1).Trim();
+                string rest = s.Substring(endQ + 1).Trim().TrimStart(',').Trim();
+                int.TryParse(rest, out index);
+                return;
+            }
+        }
+
+        // Handle unquoted path with trailing ,index: C:\Path\App.exe,-101
+        int comma = s.LastIndexOf(',');
+        if (comma > 2 && int.TryParse(s.Substring(comma + 1).Trim(), out int parsedIdx))
+        {
+            path = s.Substring(0, comma).Trim().Trim('"');
+            index = parsedIdx;
+            return;
+        }
+
+        path = s.Trim('"');
+    }
+
+    public static string ResolveUwpLogoPath(string installLocation)
+    {
+        if (string.IsNullOrWhiteSpace(installLocation) || !Directory.Exists(installLocation)) return "";
+        try
+        {
+            string manifest = Path.Combine(installLocation, "AppxManifest.xml");
+            if (!File.Exists(manifest)) return "";
+            string xml = File.ReadAllText(manifest);
+
+            // Prefer Square44x44Logo -> Square150x150Logo -> <Logo>
+            string relLogo = null;
+            foreach (var rx in new[]
+            {
+                @"Square44x44Logo\s*=\s*""([^""]+)""",
+                @"Square150x150Logo\s*=\s*""([^""]+)""",
+                @"<Logo>([^<]+)</Logo>"
+            })
+            {
+                var m = Regex.Match(xml, rx, RegexOptions.IgnoreCase);
+                if (m.Success) { relLogo = m.Groups[1].Value.Trim(); break; }
+            }
+            if (string.IsNullOrWhiteSpace(relLogo)) return "";
+
+            string exact = Path.Combine(installLocation, relLogo.Replace('/', '\\'));
+            if (File.Exists(exact)) return exact;
+
+            // Resolve MRT scale / targetsize variants (e.g. AppList.targetsize-48.png, Square44x44Logo.scale-200.png)
+            string dir = Path.GetDirectoryName(exact);
+            string stem = Path.GetFileNameWithoutExtension(exact);
+            string ext = Path.GetExtension(exact);
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return "";
+
+            var candidates = Directory.GetFiles(dir, stem + "*" + ext)
+                .Where(f => f.IndexOf("contrast", StringComparison.OrdinalIgnoreCase) < 0)
+                .ToList();
+            if (candidates.Count == 0) return "";
+
+            // Prefer unplated targetsize-48/32/24 or scale-200/150/125/100
+            foreach (var pref in new[] { "targetsize-48_altform-unplated", "targetsize-48", "scale-200", "scale-150", "scale-125", "scale-100", "targetsize-32", "targetsize-24" })
+            {
+                var hit = candidates.FirstOrDefault(c => Path.GetFileName(c).IndexOf(pref, StringComparison.OrdinalIgnoreCase) >= 0);
+                if (hit != null) return hit;
+            }
+            return candidates[0];
+        }
+        catch { return ""; }
+    }
 }
 
 public static class AppUninstaller
@@ -96,6 +279,7 @@ public static class AppUninstaller
             if (!File.Exists(msedgeExe)) continue;
 
             info.IsInstalled = true;
+            info.BrowserExePath = msedgeExe;
             try
             {
                 var fvi = FileVersionInfo.GetVersionInfo(msedgeExe);
@@ -180,6 +364,7 @@ public static class AppUninstaller
                 Kind = "Edge",
                 Scope = "Sistema (WebView2 preservado)",
                 UninstallCommand = edge.SetupExePath,
+                IconSourcePath = edge.BrowserExePath,
                 SizeLabel = "Navegador",
                 IsProtected = false
             });
@@ -221,6 +406,12 @@ public static class AppUninstaller
 
                                 long sizeKb = 0;
                                 try { sizeKb = Convert.ToInt64(k.GetValue("EstimatedSize", 0)); } catch { }
+                                string iconSpec = Convert.ToString(k.GetValue("DisplayIcon"))?.Trim() ?? "";
+                                if (string.IsNullOrWhiteSpace(iconSpec))
+                                {
+                                    string instLoc = Convert.ToString(k.GetValue("InstallLocation"))?.Trim().Trim('"') ?? "";
+                                    iconSpec = GuessFallbackExeIcon(instLoc, uninst);
+                                }
                                 bool prot = IsProtectedDesktopApp(name);
                                 list.Add(new InstalledAppItem
                                 {
@@ -231,6 +422,7 @@ public static class AppUninstaller
                                     Kind = "Desktop",
                                     Scope = scope,
                                     UninstallCommand = uninst,
+                                    IconSourcePath = iconSpec,
                                     SizeLabel = sizeKb > 1024 ? $"{sizeKb / 1024.0:F0} MB" : sizeKb > 0 ? $"{sizeKb} KB" : "",
                                     IsProtected = prot,
                                     ProtectionReason = prot ? "Componente essencial/runtime ou driver protegido." : ""
@@ -247,7 +439,7 @@ public static class AppUninstaller
         // 3. UWP / Microsoft Store Applications
         try
         {
-            string raw = Engine.PS("Get-AppxPackage | Where-Object { (-not $_.IsFramework) -and (-not $_.NonRemovable) } | ForEach-Object { $_.Name + '|' + $_.Version + '|' + $_.Publisher }", 30000);
+            string raw = Engine.PS("Get-AppxPackage | Where-Object { (-not $_.IsFramework) -and (-not $_.NonRemovable) } | ForEach-Object { $_.Name + '|' + $_.Version + '|' + $_.Publisher + '|' + $_.InstallLocation }", 30000);
             foreach (var line in raw.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
             {
                 var parts = line.Split('|');
@@ -256,6 +448,8 @@ public static class AppUninstaller
                 if (string.IsNullOrWhiteSpace(pkg)) continue;
                 bool prot = IsProtectedUwpPackage(pkg);
                 string friendly = Rules.Apps.TryGetValue(pkg, out var f) ? $"{f} ({pkg})" : pkg;
+                string installLoc = parts.Length >= 4 ? parts[3].Trim() : "";
+                string uwpLogo = AppIconExtractor.ResolveUwpLogoPath(installLoc);
                 list.Add(new InstalledAppItem
                 {
                     Id = pkg,
@@ -265,6 +459,7 @@ public static class AppUninstaller
                     Kind = "UWP",
                     Scope = "Microsoft Store (UWP)",
                     UninstallCommand = pkg,
+                    IconSourcePath = uwpLogo,
                     SizeLabel = "App UWP",
                     IsProtected = prot,
                     ProtectionReason = prot ? "Pacote essencial da Loja/Sistema protegido." : ""
@@ -277,6 +472,43 @@ public static class AppUninstaller
             .OrderBy(a => a.Kind == "Edge" ? 0 : a.IsProtected ? 2 : 1)
             .ThenBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
+    }
+
+    private static string GuessFallbackExeIcon(string installLocation, string uninstallString)
+    {
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(installLocation) && Directory.Exists(installLocation))
+            {
+                var exe = Directory.GetFiles(installLocation, "*.exe", SearchOption.TopDirectoryOnly)
+                    .FirstOrDefault(f => Path.GetFileName(f).IndexOf("unins", StringComparison.OrdinalIgnoreCase) < 0);
+                if (!string.IsNullOrEmpty(exe)) return exe;
+            }
+            if (!string.IsNullOrWhiteSpace(uninstallString) && uninstallString.IndexOf("msiexec", StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                string s = uninstallString.Trim();
+                if (s.StartsWith("\""))
+                {
+                    int q = s.IndexOf('"', 1);
+                    if (q > 1)
+                    {
+                        string cand = s.Substring(1, q - 1);
+                        if (File.Exists(cand)) return cand;
+                    }
+                }
+                else
+                {
+                    int idx = s.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
+                    if (idx > 0)
+                    {
+                        string cand = s.Substring(0, idx + 4);
+                        if (File.Exists(cand)) return cand;
+                    }
+                }
+            }
+        }
+        catch { }
+        return "";
     }
 
     private static string ShortenPublisher(string pub)

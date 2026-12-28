@@ -35,7 +35,17 @@ public partial class MainWindow
 
         var edgeLeft = new StackPanel();
         var eTitleRow = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        eTitleRow.Children.Add(VectorIcons.Create("broom", _pal.Accent, 18));
+        var edgeLogoSrc = edge.IsInstalled ? AppIconExtractor.GetIcon(edge.BrowserExePath) : null;
+        if (edgeLogoSrc != null)
+        {
+            var edgeImg = new Image { Source = edgeLogoSrc, Width = 24, Height = 24, VerticalAlignment = VerticalAlignment.Center };
+            System.Windows.Media.RenderOptions.SetBitmapScalingMode(edgeImg, System.Windows.Media.BitmapScalingMode.HighQuality);
+            eTitleRow.Children.Add(edgeImg);
+        }
+        else
+        {
+            eTitleRow.Children.Add(VectorIcons.Create("broom", _pal.Accent, 18));
+        }
         eTitleRow.Children.Add(new TextBlock
         {
             Text = edge.IsInstalled ? $"Microsoft Edge detectado (v{edge.Version})" : "Microsoft Edge não está instalado",
@@ -203,12 +213,97 @@ public partial class MainWindow
                 }
 
                 string meta = $"{item.Publisher}" + (!string.IsNullOrEmpty(item.Version) ? $" • v{item.Version}" : "") + (!string.IsNullOrEmpty(item.SizeLabel) ? $" • {item.SizeLabel}" : "");
-                listHost.Children.Add(MakeSettingRow(item.IsProtected ? "lock" : "broom", item.Name, meta, rightStack, titleWidth: 250));
+                listHost.Children.Add(MakeInstalledAppRow(item, meta, rightStack));
             }
         };
 
         searchBox.TextChanged += (s, e) => { _appSearch = searchBox.Text; renderList(); };
         renderList();
+    }
+
+    // Native Windows-style App Row displaying the real extracted application logo!
+    private Grid MakeInstalledAppRow(InstalledAppItem item, string meta, UIElement rightAction)
+    {
+        var g = new Grid { Margin = new Thickness(0, 7, 0, 7) };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(42) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(250) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var logoSrc = AppIconExtractor.GetIcon(item.IconSourcePath);
+        UIElement iconVisual;
+        if (logoSrc != null)
+        {
+            var img = new Image
+            {
+                Source = logoSrc,
+                Width = 24,
+                Height = 24,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            System.Windows.Media.RenderOptions.SetBitmapScalingMode(img, System.Windows.Media.BitmapScalingMode.HighQuality);
+            iconVisual = img;
+        }
+        else
+        {
+            // Clean fallback monogram badge if app registers no icon resource on disk
+            string initial = !string.IsNullOrWhiteSpace(item.Name) ? item.Name.Trim().Substring(0, 1).ToUpperInvariant() : "?";
+            iconVisual = item.IsProtected
+                ? VectorIcons.Create("lock", _pal.Accent, 15)
+                : (UIElement)new TextBlock
+                {
+                    Text = initial,
+                    Foreground = _pal.Accent,
+                    FontSize = 13,
+                    FontWeight = FontWeights.Bold,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+        }
+
+        var iconBox = new Border
+        {
+            Width = 32,
+            Height = 32,
+            CornerRadius = new CornerRadius(7),
+            Background = _pal.SubSurfaceBg,
+            BorderBrush = _pal.Border,
+            BorderThickness = new Thickness(1),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = iconVisual
+        };
+        g.Children.Add(iconBox);
+
+        var titleTb = new TextBlock
+        {
+            Text = item.Name,
+            Foreground = _pal.TextPrimary,
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Margin = new Thickness(0, 0, 10, 0)
+        };
+        Grid.SetColumn(titleTb, 1);
+        g.Children.Add(titleTb);
+
+        var metaTb = new TextBlock
+        {
+            Text = meta,
+            Foreground = _pal.TextMuted,
+            FontSize = 11.5,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Margin = new Thickness(0, 0, 12, 0)
+        };
+        Grid.SetColumn(metaTb, 2);
+        g.Children.Add(metaTb);
+
+        Grid.SetColumn(rightAction, 3);
+        g.Children.Add(rightAction);
+        return g;
     }
 
     private void ConfirmAndUninstallEdge(EdgeStatusInfo edge)
