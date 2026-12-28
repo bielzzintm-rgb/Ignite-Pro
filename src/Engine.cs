@@ -164,6 +164,10 @@ public static class Engine
         {
             return AppUninstaller.InspectMicrosoftEdge().ReinstallBlocked ? "1" : "0";
         }
+        if (DebloatEngine.IsValidDebloatId(key))
+        {
+            return DebloatEngine.ReadTweakState(key);
+        }
         if (key.StartsWith("startup_hkcu:", StringComparison.OrdinalIgnoreCase))
         {
             string valName = key.Substring("startup_hkcu:".Length);
@@ -301,6 +305,15 @@ public static class Engine
             {
                 return AppUninstaller.ExecuteElevatedEdgeBlockReinstall(a[2] == "1") ? 0 : 1;
             }
+            if (action == "memory_clean" && a.Length == 3 && (a[2] == "standby" || a[2] == "full"))
+            {
+                return MemoryCleanerEngine.ExecuteElevatedClean(a[2]) ? 0 : 1;
+            }
+            if (action == "debloat_tweak" && a.Length >= 4 && DebloatEngine.IsValidDebloatId(a[2]) && (a[3] == "0" || a[3] == "1"))
+            {
+                string restoreVal = a.Length >= 5 ? a[4] : "";
+                return DebloatEngine.ExecuteElevatedTweak(a[2], a[3] == "1", restoreVal) ? 0 : 1;
+            }
         }
         catch { }
         return 1;
@@ -330,14 +343,14 @@ public static class Engine
         if (Services.ContainsKey(key) && !ValidServiceStartMode(key, val))
             throw new InvalidOperationException("Transição de serviço não autorizada pelo catálogo.");
 
-        string scope = (key == "plan" || AllowedPowerKeys.Contains(key) || Services.ContainsKey(key) || key.StartsWith("dns:")) ? "Machine" : "User";
+        string scope = (key == "plan" || AllowedPowerKeys.Contains(key) || Services.ContainsKey(key) || key.StartsWith("dns:") || DebloatEngine.IsValidDebloatId(key)) ? "Machine" : "User";
         var entry = Journal.RecordIntent(key, "change", label, preType, prev, val, scope, batchId, sequence, false, dependsOnOpId);
 
         try
         {
             WriteTarget(key, prev, val);
             string observed = ReadState(key);
-            if (!string.Equals(observed, val, StringComparison.OrdinalIgnoreCase) && !key.StartsWith("dns:"))
+            if (!string.Equals(observed, val, StringComparison.OrdinalIgnoreCase) && !key.StartsWith("dns:") && key != "debloat_svchost_split" && key != "debloat_scheduled_tasks")
             {
                 Journal.Complete(entry, observed, "Aguardando verificação");
                 throw new InvalidOperationException($"Resultado não confirmado após gravação (esperado '{val}', lido '{observed}').");
@@ -407,6 +420,15 @@ public static class Engine
         else if (key == "edge_block_reinstall")
         {
             Elevate("edge_block_reinstall", newVal == "1" ? "1" : "0");
+        }
+        else if (DebloatEngine.IsValidDebloatId(key))
+        {
+            var spec = DebloatEngine.SystemTweaks.FirstOrDefault(t => t.Id.Equals(key, StringComparison.OrdinalIgnoreCase));
+            bool enable = newVal == "1";
+            if (spec != null && !spec.RequiresElevation)
+                DebloatEngine.ExecuteElevatedTweak(key, enable, oldVal);
+            else
+                Elevate("debloat_tweak", key, enable ? "1" : "0", enable ? "" : newVal);
         }
         else if (key.StartsWith("startup_hkcu:", StringComparison.OrdinalIgnoreCase))
         {
