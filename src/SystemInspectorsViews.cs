@@ -397,18 +397,35 @@ public partial class MainWindow
     }
 
     // =========================================================================
-    // 9. INICIALIZAÇÃO — LAYOUT: DUAL-SCOPE SPLIT (HKCU EDITÁVEL vs HKLM PROTEGIDO)
+    // 9. INICIALIZAÇÃO — DUAL-SCOPE SPLIT + ADICIONAR APP NA INICIALIZAÇÃO
     // =========================================================================
     private void BuildStartupManagerPage()
     {
         var entries = Engine.GetStartupEntries();
         bool igniteOn = Engine.ReadState("start") == "1";
 
+        Action openAddStartupApp = () =>
+        {
+            var dlg = new AddStartupAppDialog(this, _pal);
+            dlg.ShowDialog();
+            if (dlg.Confirmed && !string.IsNullOrWhiteSpace(dlg.SelectedEntryName) && !string.IsNullOrWhiteSpace(dlg.SelectedCommandLine))
+            {
+                RunSingleTask("Adicionar na inicialização • " + dlg.SelectedEntryName,
+                    () => Engine.Change("startup_hkcu:" + dlg.SelectedEntryName, dlg.SelectedCommandLine, "Inicialização • Adicionar " + dlg.SelectedEntryName));
+            }
+        };
+
+        var hdrBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var winAppsBtn = MakeSecondaryButton("Apps no Windows", () => LaunchExternal("ms-settings:startupapps"), 36, 12, iconKey: "external");
+        winAppsBtn.Margin = new Thickness(0, 0, 8, 0);
+        hdrBtns.Children.Add(winAppsBtn);
+        hdrBtns.Children.Add(MakePrimaryButton("plus", "Adicionar App", openAddStartupApp, capsule: _theme == AppTheme.Gamer, height: 36, fontSize: 12.5));
+
         _body.Children.Add(MakePageHeader(
             "Ignite Pro / Sistema & Apps / Inicialização",
             "Gerenciador de Inicialização",
-            "Separação clara entre entradas da sua conta (HKCU — reversíveis) e entradas globais/drivers do computador (HKLM).",
-            MakePrimaryButton("external", "Apps no Windows", () => LaunchExternal("ms-settings:startupapps"), capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13)));
+            "Adicione novos apps para iniciar junto com o Windows em 1 clique ou desative entradas da sua conta (HKCU) com reversão garantida.",
+            hdrBtns));
 
         // Hero Ignite Tray Card
         var heroGrid = new Grid();
