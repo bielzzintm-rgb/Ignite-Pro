@@ -219,7 +219,7 @@ public partial class MainWindow
     private async Task TriggerQuickUpdateDownloadAsync()
     {
         if (_lastUpdateCheck == null || !_lastUpdateCheck.UpdateAvailable) return;
-        if (string.IsNullOrEmpty(_lastUpdateCheck.InstallerDownloadUrl))
+        if (!_lastUpdateCheck.CanDirectUpdate && string.IsNullOrEmpty(_lastUpdateCheck.InstallerDownloadUrl))
         {
             _settingsTab = 1;
             Navigate(AppPage.Settings);
@@ -227,29 +227,69 @@ public partial class MainWindow
         }
 
         if (!AskConfirm(
-            $"Atualizar o Ignite Pro para a versão v{_lastUpdateCheck.LatestVersion}?\n\n" +
-            $"• Arquivo oficial: {_lastUpdateCheck.InstallerFileName}\n" +
-            "• Integridade verificada automaticamente via SHA-256 antes de instalar.\n" +
-            "• Suas configurações, perfis de jogos e histórico serão mantidos.\n\n" +
-            "Baixar e verificar agora?")) return;
+            $"Atualizar o Ignite Pro diretamente para a versão v{_lastUpdateCheck.LatestVersion}?\n\n" +
+            "• Atualiza apenas os arquivos do aplicativo na pasta atual (sem reinstalar e sem abrir assistente de instalação).\n" +
+            "• Integridade verificada automaticamente via SHA-256 antes de substituir.\n" +
+            "• O aplicativo fecha por 2 segundos e reabre já atualizado mantendo todas as suas configurações.",
+            "Ignite Pro • Atualização Direta",
+            "Atualizar Agora")) return;
 
         _footerBar.Visibility = Visibility.Visible;
-        _footerStatus.Text = $"Baixando v{_lastUpdateCheck.LatestVersion} e verificando hash SHA-256…";
+        _footerStatus.Text = $"Baixando atualização v{_lastUpdateCheck.LatestVersion} e verificando hash SHA-256…";
         _footerProgress.IsIndeterminate = true;
-        var (ok, path, msg) = await UpdateService.DownloadAndVerifyInstallerAsync(_lastUpdateCheck);
-        _footerProgress.IsIndeterminate = false;
-        _footerStatus.Text = msg;
 
-        if (!ok)
+        // Primary path: Direct In-Place Binary Update (replaces ONLY IgnitePro.exe — zero installer wizard!)
+        if (_lastUpdateCheck.CanDirectUpdate)
         {
-            NotifyWarning(msg, "Ignite Pro • Verificação de Segurança");
+            var (ok, exePath, msg) = await UpdateService.DownloadAndVerifyAppBinaryAsync(_lastUpdateCheck);
+            _footerProgress.IsIndeterminate = false;
+            _footerStatus.Text = msg;
+
+            if (!ok)
+            {
+                NotifyWarning(msg, "Ignite Pro • Verificação de Segurança");
+                return;
+            }
+
+            try
+            {
+                UpdateService.LaunchInPlaceUpdateAndRestart(exePath, Engine.Self, _lastUpdateCheck.LatestVersion, Process.GetCurrentProcess().Id);
+                Close();
+            }
+            catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+            {
+                _footerStatus.Text = "Atualização cancelada no UAC pelo usuário.";
+            }
+            catch (Exception ex)
+            {
+                NotifyError("Não foi possível aplicar a atualização direta:\n" + ex.Message, "Ignite Pro • Atualização");
+            }
             return;
         }
 
-        if (AskConfirm(msg + "\n\nFechar o Ignite Pro e executar o instalador atualizado agora?", "Ignite Pro • Instalar Atualização", "Instalar Agora"))
+        // Fallback if a release only ships the Setup installer: run NSIS silently (/S) with zero install UI!
+        var (okSetup, setupPath, setupMsg) = await UpdateService.DownloadAndVerifyInstallerAsync(_lastUpdateCheck);
+        _footerProgress.IsIndeterminate = false;
+        _footerStatus.Text = setupMsg;
+
+        if (!okSetup)
         {
-            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            NotifyWarning(setupMsg, "Ignite Pro • Verificação de Segurança");
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(setupPath, "/S") { UseShellExecute = true, Verb = "runas" });
             Close();
+        }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            _footerStatus.Text = "Atualização cancelada no UAC pelo usuário.";
+        }
+        catch (Exception ex)
+        {
+            NotifyError("Não foi possível aplicar a atualização:\n" + ex.Message, "Ignite Pro • Atualização");
         }
     }
 }
