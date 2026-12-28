@@ -20,10 +20,10 @@ using Forms = System.Windows.Forms;
 using static Engine;
 using static Rules;
 
-[assembly: System.Reflection.AssemblyVersion("7.0.5.3")]
-[assembly: System.Reflection.AssemblyFileVersion("7.0.5.3")]
+[assembly: System.Reflection.AssemblyVersion("7.0.5.4")]
+[assembly: System.Reflection.AssemblyFileVersion("7.0.5.4")]
 [assembly: System.Reflection.AssemblyProduct("Ignite Pro")]
-[assembly: System.Reflection.AssemblyTitle("Ignite Pro 7.0 (v7.0.5.3)")]
+[assembly: System.Reflection.AssemblyTitle("Ignite Pro 7.0 (v7.0.5.4)")]
 
 public enum AppPage
 {
@@ -1429,6 +1429,20 @@ public partial class MainWindow : Window
         addStartDlg.UpdateLayout();
         SaveVisualPngOf(addStartDlg, Path.Combine(outDir, "32-Adicionar-App-Inicializacao.png"));
         addStartDlg.Close();
+
+        // Capture live Driver Install Progress modal preview (modifies nothing!)
+        var demoDriverUpdates = new List<PendingWhqlDriverUpdate>
+        {
+            new PendingWhqlDriverUpdate { Title = "Realtek Semiconductor Corp. - Net - 10.80.407.2026", DriverManufacturer = "Realtek", DriverClass = "Rede", SizeMB = 4.2 },
+            new PendingWhqlDriverUpdate { Title = "Advanced Micro Devices, Inc. - Display - 32.0.21030.2001", DriverManufacturer = "AMD", DriverClass = "Vídeo / GPU", SizeMB = 68.5 },
+            new PendingWhqlDriverUpdate { Title = "Intel Corporation - Bluetooth - 23.40.1.1", DriverManufacturer = "Intel", DriverClass = "Bluetooth", SizeMB = 12.1 }
+        };
+        var drvProgDlg = new DriverInstallProgressWindow(this, _pal, demoDriverUpdates, previewOnly: true);
+        drvProgDlg.Show();
+        drvProgDlg.UpdateLayout();
+        await Task.Delay(250);
+        SaveVisualPngOf(drvProgDlg, Path.Combine(outDir, "33-Drivers-Instalando-AoVivo.png"));
+        drvProgDlg.Close();
         _settingsTab = 0;
     }
 
