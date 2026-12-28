@@ -4,11 +4,12 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 
 public partial class MainWindow
 {
     // =========================================================================
-    // 14. DRIVERS & HARDWARE (WHQL OFICIAL, BACKUP PNPUTIL & PORTAIS OEM)
+    // DRIVERS & HARDWARE (DRIVER BOOSTER-INSPIRED HERO + 1-CLICK INSTALL ALL WHQL)
     // =========================================================================
     private DriverInventoryResult _cachedDrivers;
     private WhqlSearchResult _lastWhqlResult;
@@ -19,12 +20,13 @@ public partial class MainWindow
     private async void BuildDriversPage()
     {
         int gen = _generation;
+        int pendingCount = _lastWhqlResult?.Updates?.Count ?? 0;
 
         _body.Children.Add(MakePageHeader(
             "Ignite Pro / Sistema & Apps / Drivers",
             "Drivers & Hardware (WHQL)",
-            "Inventário completo dos drivers instalados, busca oficial WHQL via Microsoft Update, backup pnputil e portais oficiais dos fabricantes do seu PC.",
-            MakePrimaryButton("download", _searchingWhql ? "Buscando WHQL…" : "Buscar Atualizações WHQL", () => _ = SearchWhqlDriversAsync(), capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13)));
+            "Verificação de drivers do computador, instalação em 1 clique de todos os drivers pendentes (WHQL oficial) e backup seguro pnputil.",
+            MakePrimaryButton("refresh", _searchingWhql ? "Verificando…" : "Verificar Drivers", () => _ = SearchWhqlDriversAsync(autoPromptInstall: false), capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13)));
 
         if (_cachedDrivers == null)
         {
@@ -44,16 +46,141 @@ public partial class MainWindow
 
         var inv = _cachedDrivers;
 
-        // 1. 4-Column KPI Summary Strip
+        // 1. Driver Booster-Inspired Hero Action Banner (Status Circle + Big "Instalar Todos os Pendentes" Button!)
+        var heroGrid = new Grid();
+        heroGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        heroGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        heroGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        bool hasPendingOrErr = pendingCount > 0 || inv.ErrorCount > 0;
+        Brush ringTone = hasPendingOrErr ? _pal.Accent : ThemePalette.B("#22C55E");
+
+        var statusRing = new Border
+        {
+            Width = 56,
+            Height = 56,
+            CornerRadius = new CornerRadius(28),
+            Background = _pal.SubSurfaceBg,
+            BorderBrush = ringTone,
+            BorderThickness = new Thickness(2.5),
+            Margin = new Thickness(0, 0, 14, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = _searchingWhql
+                ? VectorIcons.Create("refresh", _pal.Accent, 24)
+                : pendingCount > 0
+                    ? (UIElement)new TextBlock { Text = pendingCount.ToString(), Foreground = _pal.Accent, FontSize = 20, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+                    : VectorIcons.Create(inv.ErrorCount > 0 ? "warning" : "check", ringTone, 24)
+        };
+        heroGrid.Children.Add(statusRing);
+
+        var heroCenter = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 0) };
+        string heroHeadline = _searchingWhql
+            ? "Verificando catálogo oficial de drivers WHQL…"
+            : _lastWhqlResult == null
+                ? $"{inv.TotalCount} drivers detectados • Pronto para verificar e instalar pendentes"
+                : pendingCount > 0
+                    ? $"{pendingCount} driver(s) pendente(s) pronto(s) para instalação!"
+                    : "Todos os drivers oficiais WHQL estão em dia!";
+        string heroSub = _lastWhqlResult != null
+            ? _lastWhqlResult.StatusMessage
+            : $"{inv.ThirdPartyCount} drivers de fabricantes • {inv.ErrorCount} dispositivo(s) com erro • Clique em \"Instalar Todos os Pendentes\" para buscar e atualizar tudo de uma vez.";
+
+        heroCenter.Children.Add(new TextBlock { Text = heroHeadline, Foreground = _pal.TextPrimary, FontSize = 15, FontWeight = FontWeights.Bold, TextWrapping = TextWrapping.Wrap });
+        heroCenter.Children.Add(new TextBlock { Text = heroSub, Foreground = _pal.TextMuted, FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
+        Grid.SetColumn(heroCenter, 1);
+        heroGrid.Children.Add(heroCenter);
+
+        var heroActions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        string installAllLabel = pendingCount > 0
+            ? $"Instalar Todos ({pendingCount})"
+            : "Instalar Todos os Pendentes";
+
+        heroActions.Children.Add(MakePrimaryButton("download", _searchingWhql ? "Aguarde…" : installAllLabel, () =>
+        {
+            if (_searchingWhql) return;
+            if (_lastWhqlResult == null)
+            {
+                _ = SearchWhqlDriversAsync(autoPromptInstall: true);
+            }
+            else if (_lastWhqlResult.Updates.Count == 0)
+            {
+                NotifySuccess("Todos os drivers do catálogo oficial Microsoft WHQL já estão atualizados!\n\nDica: para versões mais recentes de GPU (AMD/NVIDIA), use os portais oficiais dos fabricantes abaixo.", "Ignite Pro • Drivers em Dia");
+            }
+            else
+            {
+                ConfirmAndInstallAllPendingDrivers();
+            }
+        }, capsule: true, height: 40, fontSize: 13));
+
+        var bkpBtn = MakeSecondaryButton("Backup (pnputil)", () =>
+        {
+            if (AskConfirm("Exportar uma cópia de segurança de todos os drivers instalados (pnputil /export-driver) para sua pasta Documentos?\n\nO Windows solicitará autorização UAC.", "Ignite Pro • Backup de Drivers", "Fazer Backup"))
+            {
+                try
+                {
+                    string folder = DriverManager.LaunchDriverBackupElevated();
+                    NotifySuccess("Backup de drivers iniciado em janela elevada!\n\nPasta de destino:\n" + folder, "Ignite Pro • Backup");
+                }
+                catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223) { }
+                catch (Exception ex) { NotifyError("Erro ao iniciar backup: " + ex.Message); }
+            }
+        }, 34, 11.5, iconKey: "backup", variant: "accent");
+        bkpBtn.Margin = new Thickness(8, 0, 0, 0);
+        heroActions.Children.Add(bkpBtn);
+
+        Grid.SetColumn(heroActions, 2);
+        heroGrid.Children.Add(heroActions);
+
+        var heroCard = MakeCard(heroGrid, new Thickness(16, 13, 16, 13));
+        heroCard.BorderBrush = ringTone;
+        heroCard.Margin = new Thickness(0, 0, 0, 10);
+        _body.Children.Add(heroCard);
+
+        // 2. Pending WHQL Drivers Queue Card (Driver Booster style list when updates are found!)
+        if (_lastWhqlResult != null && _lastWhqlResult.Updates.Count > 0)
+        {
+            var pSp = new StackPanel();
+            var pHead = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+            pHead.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            pHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            double totalMb = _lastWhqlResult.Updates.Sum(u => u.SizeMB);
+            pHead.Children.Add(new TextBlock
+            {
+                Text = $"Fila de Atualizações Pendentes — {_lastWhqlResult.Updates.Count} driver(s) ({totalMb:F1} MB total)",
+                Foreground = _pal.Accent,
+                FontSize = 13.5,
+                FontWeight = FontWeights.Bold
+            });
+            var instNow = MakePrimaryButton("download", $"Atualizar Todos ({_lastWhqlResult.Updates.Count})", ConfirmAndInstallAllPendingDrivers, capsule: true, height: 28, fontSize: 11.5);
+            Grid.SetColumn(instNow, 1);
+            pHead.Children.Add(instNow);
+            pSp.Children.Add(pHead);
+
+            bool firstPend = true;
+            foreach (var u in _lastWhqlResult.Updates)
+            {
+                if (!firstPend) pSp.Children.Add(new Border { Height = 1, Background = _pal.Divider });
+                firstPend = false;
+                var rightB = MakeBadge($"Pendente • {u.SizeMB:F1} MB", accentStyle: true);
+                pSp.Children.Add(MakeSettingRow("download", u.Title, $"{u.DriverManufacturer} • {u.DriverClass} • Data: {u.DriverVerDate}", rightB, titleWidth: 320));
+            }
+
+            var pCard = MakeCard(pSp, new Thickness(14, 10, 14, 8));
+            pCard.BorderBrush = _pal.Accent;
+            pCard.Margin = new Thickness(0, 0, 0, 10);
+            _body.Children.Add(pCard);
+        }
+
+        // 3. Compact 4-Column KPI + OEM Portals Row
         var kpiGrid = new Grid { Margin = new Thickness(0, 0, 0, 10) };
         for (int i = 0; i < 4; i++) kpiGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         var k1 = MakeMiniKpi("Drivers Assinados", inv.TotalCount.ToString(), $"{inv.ThirdPartyCount} de fabricantes (OEM)", false);
         var k2 = MakeMiniKpi("Dispositivos com Erro", inv.ErrorCount.ToString(), inv.ErrorCount == 0 ? "Hardware 100% saudável" : "Atenção: driver com falha", inv.ErrorCount > 0);
-        string whqlVal = _searchingWhql ? "Buscando…" : _lastWhqlResult == null ? "Sob demanda" : _lastWhqlResult.Updates.Count == 0 ? "Em dia" : $"{_lastWhqlResult.Updates.Count} pendente(s)";
-        string whqlSub = _lastWhqlResult == null ? "Clique em Buscar WHQL" : (_lastWhqlResult.Updates.Count == 0 ? "Catálogo Microsoft WHQL" : "Disponíveis para instalar");
-        var k3 = MakeMiniKpi("Catálogo WHQL", whqlVal, whqlSub, _lastWhqlResult != null && _lastWhqlResult.Updates.Count > 0);
-        var k4 = MakeMiniKpi("Fabricantes Detectados", inv.VendorPortals.Count.ToString(), "Portais oficiais abaixo", false);
+        string whqlVal = _searchingWhql ? "Buscando…" : _lastWhqlResult == null ? "Pronto" : pendingCount == 0 ? "Em dia" : $"{pendingCount} pendente(s)";
+        var k3 = MakeMiniKpi("Catálogo WHQL", whqlVal, "Microsoft Update Oficial", pendingCount > 0);
+        var k4 = MakeMiniKpi("Portais Detectados", inv.VendorPortals.Count.ToString(), "Drivers diretos do fabricante", false);
 
         k1.Margin = new Thickness(0, 0, 6, 0); Grid.SetColumn(k1, 0);
         k2.Margin = new Thickness(3, 0, 3, 0); Grid.SetColumn(k2, 1);
@@ -62,118 +189,38 @@ public partial class MainWindow
         kpiGrid.Children.Add(k1); kpiGrid.Children.Add(k2); kpiGrid.Children.Add(k3); kpiGrid.Children.Add(k4);
         _body.Children.Add(kpiGrid);
 
-        // 2. Official Actions & Detected Vendor Portals Card
-        var actSp = new StackPanel();
-        var actTop = new Grid { Margin = new Thickness(0, 0, 0, 8) };
-        actTop.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        actTop.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        // 4. Detected Vendor Portals + Native Windows Driver Tools
+        var vBar = new Grid();
+        vBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        vBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var actLeft = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        actLeft.Children.Add(new TextBlock { Text = "Ferramentas Oficiais & Portais dos Fabricantes", Foreground = _pal.TextPrimary, FontSize = 13.5, FontWeight = FontWeights.Bold, TextWrapping = TextWrapping.Wrap });
-        actLeft.Children.Add(new TextBlock { Text = "Sempre faça um backup rápido (pnputil) antes de atualizar drivers de vídeo ou rede. Drivers de GPU saem mais rápido direto nos portais oficiais abaixo.", Foreground = _pal.TextMuted, FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 12, 0) });
-        actTop.Children.Add(actLeft);
-
-        var toolsRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        toolsRow.Children.Add(MakeSecondaryButton("Backup de Drivers (pnputil)", () =>
+        var vWrap = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        foreach (var vp in inv.VendorPortals)
         {
-            if (AskConfirm("Exportar uma cópia de segurança de todos os drivers instalados (pnputil /export-driver) para sua pasta Documentos?\n\nO Windows solicitará autorização UAC."))
-            {
-                try
-                {
-                    string folder = DriverManager.LaunchDriverBackupElevated();
-                    Notify("Backup de drivers iniciado em janela elevada!\n\nPasta de destino:\n" + folder);
-                }
-                catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223) { }
-                catch (Exception ex) { Notify("Erro ao iniciar backup: " + ex.Message); }
-            }
-        }, 29, 11, iconKey: "backup", variant: "accent"));
+            var portal = vp;
+            var vb = MakeSecondaryButton($"{portal.VendorName}", () => LaunchExternal(portal.OfficialUrl), 27, 11, iconKey: "external");
+            vb.ToolTip = portal.DetectedHardware;
+            vb.Margin = new Thickness(0, 0, 6, 4);
+            vWrap.Children.Add(vb);
+        }
+        vBar.Children.Add(vWrap);
 
-        var optUpdBtn = MakeSecondaryButton("Drivers Opcionais (Windows)", () => LaunchExternal("ms-settings:windowsupdate-optionalupdates"), 29, 11, iconKey: "external");
-        optUpdBtn.Margin = new Thickness(6, 0, 0, 0);
-        toolsRow.Children.Add(optUpdBtn);
-
-        var devMgmtBtn = MakeSecondaryButton("Gerenciador", () => LaunchExternal("devmgmt.msc"), 29, 11, iconKey: "driver");
-        devMgmtBtn.Margin = new Thickness(6, 0, 0, 0);
-        toolsRow.Children.Add(devMgmtBtn);
-
-        var refBtn = MakeSecondaryButton("Reescanear", () => { _cachedDrivers = null; BuildShellAndDraw(); }, 29, 11, iconKey: "refresh");
+        var natTools = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        natTools.Children.Add(MakeSecondaryButton("Drivers Opcionais", () => LaunchExternal("ms-settings:windowsupdate-optionalupdates"), 27, 11, iconKey: "external"));
+        var devMgmt = MakeSecondaryButton("Gerenciador", () => LaunchExternal("devmgmt.msc"), 27, 11, iconKey: "driver");
+        devMgmt.Margin = new Thickness(6, 0, 0, 0);
+        natTools.Children.Add(devMgmt);
+        var refBtn = MakeSecondaryButton("Reescanear", () => { _cachedDrivers = null; BuildShellAndDraw(); }, 27, 11, iconKey: "refresh");
         refBtn.Margin = new Thickness(6, 0, 0, 0);
-        toolsRow.Children.Add(refBtn);
+        natTools.Children.Add(refBtn);
+        Grid.SetColumn(natTools, 1);
+        vBar.Children.Add(natTools);
 
-        Grid.SetColumn(toolsRow, 1);
-        actTop.Children.Add(toolsRow);
-        actSp.Children.Add(actTop);
+        var vCard = MakeCard(vBar, new Thickness(12, 8, 12, 6));
+        vCard.Margin = new Thickness(0, 0, 0, 10);
+        _body.Children.Add(vCard);
 
-        if (inv.VendorPortals.Count > 0)
-        {
-            var vWrap = new WrapPanel { Orientation = Orientation.Horizontal };
-            foreach (var vp in inv.VendorPortals)
-            {
-                var portal = vp;
-                var vb = MakeSecondaryButton($"{portal.VendorName} ({portal.DetectedHardware})", () => LaunchExternal(portal.OfficialUrl), 27, 11, iconKey: "external");
-                vb.Margin = new Thickness(0, 0, 6, 4);
-                vWrap.Children.Add(vb);
-            }
-            actSp.Children.Add(vWrap);
-        }
-
-        var actCard = MakeCard(actSp, new Thickness(14, 11, 14, 11));
-        actCard.BorderBrush = _pal.Accent;
-        actCard.Margin = new Thickness(0, 0, 0, 10);
-        _body.Children.Add(actCard);
-
-        // 3. Pending WHQL Updates Banner (when user searched)
-        if (_lastWhqlResult != null)
-        {
-            var wSp = new StackPanel();
-            var wHead = new Grid();
-            wHead.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            wHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            wHead.Children.Add(new TextBlock
-            {
-                Text = _lastWhqlResult.StatusMessage,
-                Foreground = _lastWhqlResult.Updates.Count > 0 ? _pal.Accent : _pal.StatusPillFg,
-                FontSize = 12.5,
-                FontWeight = FontWeights.SemiBold,
-                VerticalAlignment = VerticalAlignment.Center,
-                TextWrapping = TextWrapping.Wrap
-            });
-
-            if (_lastWhqlResult.Updates.Count > 0)
-            {
-                var instBtn = MakePrimaryButton("download", "Instalar Drivers WHQL (UAC)", () =>
-                {
-                    if (AskConfirm($"Baixar e instalar {_lastWhqlResult.Updates.Count} driver(s) oficial(is) assinado(s) WHQL via Windows Update Agent?\n\nO Windows solicitará autorização UAC."))
-                    {
-                        try { DriverManager.LaunchOfficialWhqlDriverInstallElevated(); }
-                        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223) { }
-                        catch (Exception ex) { Notify("Erro ao iniciar instalador WHQL: " + ex.Message); }
-                    }
-                }, capsule: true, height: 28, fontSize: 11.5);
-                Grid.SetColumn(instBtn, 1);
-                wHead.Children.Add(instBtn);
-            }
-            wSp.Children.Add(wHead);
-
-            foreach (var u in _lastWhqlResult.Updates)
-            {
-                wSp.Children.Add(new TextBlock
-                {
-                    Text = $"• {u.Title} ({u.DriverClass} • {u.DriverVerDate} • {u.SizeMB:F1} MB)",
-                    Foreground = _pal.TextSecondary,
-                    FontSize = 11.5,
-                    Margin = new Thickness(4, 4, 0, 0),
-                    TextWrapping = TextWrapping.Wrap
-                });
-            }
-
-            var wCard = MakeCard(wSp, new Thickness(14, 10, 14, 10));
-            wCard.Margin = new Thickness(0, 0, 0, 10);
-            _body.Children.Add(wCard);
-        }
-
-        // 4. Filter Bar + Driver Inventory List
+        // 5. Filter Bar + Driver Inventory List
         var filterRow = new Grid { Margin = new Thickness(0, 0, 0, 8) };
         filterRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(240) });
         filterRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -234,14 +281,14 @@ public partial class MainWindow
                 catBadge.Margin = new Thickness(0, 0, 6, 0);
                 right.Children.Add(catBadge);
 
-                string stText = d.HasError ? $"Erro ({d.ErrorCode})" : d.IsOld ? "Antigo (>2 anos)" : "WHQL OK";
+                string stText = d.HasError ? $"Erro ({d.ErrorCode})" : d.IsOld ? "Antigo (>2 anos)" : "Atualizado";
                 right.Children.Add(MakeBadge(stText, accentStyle: d.HasError || !d.IsOld));
 
                 string iconKey = d.Category == "Vídeo / GPU" ? "gpu"
                                : d.Category == "Rede" ? "network"
                                : d.Category == "Armazenamento" ? "disk"
                                : d.Category == "Chipset / Sistema" ? "cpu"
-                               : "settings";
+                               : "driver";
                 string meta = $"{d.Provider} • v{d.Version} • Data: {d.DriverDateLabel}" + (!string.IsNullOrEmpty(d.InfName) ? $" • {d.InfName}" : "");
                 listHost.Children.Add(MakeSettingRow(iconKey, d.DeviceName, meta, right, titleWidth: 270));
             }
@@ -251,7 +298,29 @@ public partial class MainWindow
         renderDrivers();
     }
 
-    private async Task SearchWhqlDriversAsync()
+    private void ConfirmAndInstallAllPendingDrivers()
+    {
+        if (_lastWhqlResult == null || _lastWhqlResult.Updates.Count == 0) return;
+        var names = string.Join("\n", _lastWhqlResult.Updates.Take(10).Select(u => $"• {u.Title} ({u.SizeMB:F1} MB)"));
+        if (_lastWhqlResult.Updates.Count > 10) names += $"\n… e mais {_lastWhqlResult.Updates.Count - 10} driver(s).";
+
+        if (AskConfirm(
+            $"Baixar e instalar TODOS os {_lastWhqlResult.Updates.Count} driver(s) pendente(s) assinados WHQL pela Microsoft?\n\n" +
+            names +
+            "\n\nO Windows solicitará autorização UAC e exibirá o progresso em tempo real.",
+            "Ignite Pro • Instalar Todos os Drivers",
+            "Instalar Todos Agora"))
+        {
+            try
+            {
+                DriverManager.LaunchOfficialWhqlDriverInstallElevated();
+            }
+            catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223) { }
+            catch (Exception ex) { NotifyError("Erro ao iniciar instalador WHQL: " + ex.Message); }
+        }
+    }
+
+    private async Task SearchWhqlDriversAsync(bool autoPromptInstall)
     {
         if (_searchingWhql) return;
         _searchingWhql = true;
@@ -266,5 +335,13 @@ public partial class MainWindow
         _footerProgress.IsIndeterminate = false;
         _footerStatus.Text = _lastWhqlResult.StatusMessage;
         BuildShellAndDraw();
+
+        if (autoPromptInstall)
+        {
+            if (_lastWhqlResult.Updates.Count > 0)
+                ConfirmAndInstallAllPendingDrivers();
+            else
+                NotifySuccess(_lastWhqlResult.StatusMessage, "Ignite Pro • Drivers WHQL");
+        }
     }
 }
