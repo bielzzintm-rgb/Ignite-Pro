@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -13,12 +16,17 @@ public class DebloatWizardItem
     public string Key { get; set; } = "";
     public string Name { get; set; } = "";
     public string KindLabel { get; set; } = "App Opcional";
-    public string IconKey { get; set; } = "broom";
+    public string IconKey { get; set; } = "debloat";
     public string Description { get; set; } = "";
     public string VisualGuideTip { get; set; } = "";
     public Func<StepOutcome> ExecuteWork { get; set; }
 }
 
+/// <summary>
+/// Interactive Visual Debloat Modal:
+/// Phase 1 (100% in-app, ZERO UAC popups!): user reviews each item (or checks Autoaprovação to approve all remaining at once).
+/// Phase 2 (ONLY 1 SINGLE UAC TOTAL!): executes the entire approved queue in one elevated batch with live progress bar and feed!
+/// </summary>
 public class DebloatWizardWindow : Window
 {
     private readonly ThemePalette _pal;
@@ -26,12 +34,16 @@ public class DebloatWizardWindow : Window
     private readonly bool _previewOnly;
 
     private int _index;
-    private int _approvedCount;
+    private readonly List<DebloatWizardItem> _approvedQueue = new List<DebloatWizardItem>();
     private int _rejectedCount;
+    private int _appliedCount;
     private int _failedCount;
-    private bool _runningStep;
+    private bool _executingBatch;
+    private bool _batchFinished;
     private bool _autoApproveNext;
     private bool _currentItemApproved = true;
+    private string _currentExecLabel = "";
+    private double _execProgressVal;
     private readonly List<string> _feedLines = new List<string>();
 
     private StackPanel _bodyHost;
@@ -39,19 +51,19 @@ public class DebloatWizardWindow : Window
     private ProgressBar _progressBar;
     private TextBlock _statsText;
 
-    public bool AnyApplied => _approvedCount > 0;
+    public bool AnyApplied => _appliedCount > 0;
 
     public DebloatWizardWindow(Window owner, ThemePalette palette, List<DebloatWizardItem> items, bool previewOnly = false)
     {
-        Owner = owner;
+        if (owner != null && owner.IsVisible) Owner = owner;
         _pal = palette;
         _items = items ?? new List<DebloatWizardItem>();
         _previewOnly = previewOnly;
 
         Title = "Ignite Pro — Assistente Interativo de Debloat";
-        Width = 660;
-        Height = 520;
-        WindowStartupLocation = owner != null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen;
+        Width = 670;
+        Height = 535;
+        WindowStartupLocation = owner != null && owner.IsVisible ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         AllowsTransparency = false;
@@ -98,7 +110,7 @@ public class DebloatWizardWindow : Window
         leftTitle.Children.Add(VectorIcons.CreateLogo(18));
         leftTitle.Children.Add(new TextBlock
         {
-            Text = "Assistente Visual de Debloat • Revisão Passo a Passo",
+            Text = "Assistente de Debloat • Revisão no App (1 único UAC no final)",
             Foreground = _pal.TextPrimary,
             FontSize = 12.5,
             FontWeight = FontWeights.Bold,
@@ -126,7 +138,7 @@ public class DebloatWizardWindow : Window
             Cursor = Cursors.Hand,
             FontSize = 12
         };
-        closeBtn.Click += (s, e) => { if (!_runningStep) Close(); };
+        closeBtn.Click += (s, e) => { if (!_executingBatch) Close(); };
         Grid.SetColumn(closeBtn, 1);
         tbGrid.Children.Add(closeBtn);
         tb.Child = tbGrid;
@@ -141,9 +153,11 @@ public class DebloatWizardWindow : Window
 
         progInfo.Children.Add(new TextBlock
         {
-            Text = "Você decide o que desativar ou manter em cada etapa.",
+            Text = "Revise no app • Tudo é aplicado em 1 único lote (apenas 1 UAC)",
             Foreground = _pal.TextMuted,
-            FontSize = 11.5
+            FontSize = 11.5,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Margin = new Thickness(0, 0, 12, 0)
         });
         _statsText = new TextBlock
         {
@@ -157,7 +171,7 @@ public class DebloatWizardWindow : Window
 
         _progressBar = new ProgressBar
         {
-            Height = 6,
+            Height = 7,
             Minimum = 0,
             Maximum = Math.Max(1, _items.Count),
             Foreground = _pal.PrimaryGrad,
@@ -168,7 +182,6 @@ public class DebloatWizardWindow : Window
         Grid.SetRow(progWrap, 1);
         root.Children.Add(progWrap);
 
-        // Dynamic Body Host
         _bodyHost = new StackPanel { Margin = new Thickness(18, 12, 18, 14) };
         Grid.SetRow(_bodyHost, 2);
         root.Children.Add(_bodyHost);
@@ -178,15 +191,54 @@ public class DebloatWizardWindow : Window
     {
         _bodyHost.Children.Clear();
         int total = _items.Count;
-        int done = _index;
-        _progressBar.Value = done;
-        _statsText.Text = $"✓ Aprovados: {_approvedCount}   •   ⊘ Mantidos: {_rejectedCount}   •   Restantes: {Math.Max(0, total - done)}";
 
-        // Finished State
-        if (_index >= total)
+        // State A: Executing the single unified batch (1 UAC!)
+        if (_executingBatch)
+        {
+            _stepCounterText.Text = "Aplicando Lote…";
+            _progressBar.Maximum = Math.Max(1, _approvedQueue.Count);
+            _progressBar.Value = _execProgressVal;
+            _statsText.Text = $"✓ Aplicados: {_appliedCount} / {_approvedQueue.Count}";
+
+            var runSp = new StackPanel { Margin = new Thickness(0, 14, 0, 10) };
+            runSp.Children.Add(new TextBlock
+            {
+                Text = "Executando Debloat Completo (Lote Único)…",
+                Foreground = _pal.Accent,
+                FontSize = 14,
+                FontWeight = FontWeights.Bold
+            });
+            runSp.Children.Add(new TextBlock
+            {
+                Text = string.IsNullOrEmpty(_currentExecLabel) ? "Aguardando confirmação UAC única do Windows…" : _currentExecLabel,
+                Foreground = _pal.TextPrimary,
+                FontSize = 15,
+                FontWeight = FontWeights.Bold,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 6, 0, 6)
+            });
+            runSp.Children.Add(new TextBlock
+            {
+                Text = "Nenhuma outra janela de permissão UAC aparecerá durante este lote. Aguarde a conclusão.",
+                Foreground = _pal.TextMuted,
+                FontSize = 11.5
+            });
+            var runCard = WrapCard(runSp, new Thickness(16, 14, 16, 14));
+            runCard.BorderBrush = _pal.Accent;
+            _bodyHost.Children.Add(runCard);
+            _bodyHost.Children.Add(BuildMiniFeed());
+            return;
+        }
+
+        // State B: Completed all work!
+        if (_batchFinished)
         {
             _stepCounterText.Text = "Concluído";
-            var doneSp = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 26, 0, 16) };
+            _progressBar.Maximum = Math.Max(1, total);
+            _progressBar.Value = total;
+            _statsText.Text = $"✓ Aplicados: {_appliedCount}   •   ⊘ Mantidos: {_rejectedCount}";
+
+            var doneSp = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 18, 0, 12) };
             var icoWrap = new Border
             {
                 Width = 52,
@@ -201,7 +253,7 @@ public class DebloatWizardWindow : Window
             doneSp.Children.Add(icoWrap);
             doneSp.Children.Add(new TextBlock
             {
-                Text = "Debloat Interativo Concluído!",
+                Text = "Debloat Completo Concluído!",
                 Foreground = _pal.TextPrimary,
                 FontSize = 18,
                 FontWeight = FontWeights.Bold,
@@ -210,7 +262,7 @@ public class DebloatWizardWindow : Window
             });
             doneSp.Children.Add(new TextBlock
             {
-                Text = $"Resumo: {_approvedCount} aplicado(s) • {_rejectedCount} mantido(s) por você • {_failedCount} pendente(s)/erro(s).\nTodas as alterações reversíveis foram registradas no Histórico do Ignite Pro.",
+                Text = $"Resumo: {_appliedCount} aplicado(s) • {_rejectedCount} mantido(s) por você • {_failedCount} aviso(s).\nTodas as alterações reversíveis foram registradas no Histórico do Ignite Pro.",
                 Foreground = _pal.TextSecondary,
                 FontSize = 12,
                 TextAlignment = TextAlignment.Center,
@@ -227,14 +279,82 @@ public class DebloatWizardWindow : Window
             return;
         }
 
-        // Active Question Card for Current Item
+        // State C: Review finished, confirm 1-click single-UAC execution of approved queue!
+        if (_index >= total)
+        {
+            _stepCounterText.Text = "Pronto para Aplicar";
+            _progressBar.Maximum = Math.Max(1, total);
+            _progressBar.Value = total;
+            _statsText.Text = $"✓ Aprovados: {_approvedQueue.Count}   •   ⊘ Mantidos: {_rejectedCount}";
+
+            if (_approvedQueue.Count == 0)
+            {
+                _batchFinished = true;
+                RenderCurrentStep();
+                return;
+            }
+
+            var revSp = new StackPanel();
+            revSp.Children.Add(new TextBlock
+            {
+                Text = $"Tudo revisado! {_approvedQueue.Count} item(ns) pronto(s) para aplicar de uma só vez",
+                Foreground = _pal.TextPrimary,
+                FontSize = 15,
+                FontWeight = FontWeights.Bold,
+                TextWrapping = TextWrapping.Wrap
+            });
+            revSp.Children.Add(new TextBlock
+            {
+                Text = "O Windows solicitará autorização UAC apenas UMA única vez para aplicar toda a lista abaixo:",
+                Foreground = _pal.TextMuted,
+                FontSize = 11.5,
+                Margin = new Thickness(0, 3, 0, 10)
+            });
+
+            var listSp = new StackPanel();
+            foreach (var it in _approvedQueue)
+            {
+                listSp.Children.Add(new TextBlock
+                {
+                    Text = $"• [{it.KindLabel}] {it.Name}",
+                    Foreground = _pal.TextSecondary,
+                    FontSize = 11.5,
+                    Margin = new Thickness(2, 2, 2, 2)
+                });
+            }
+            revSp.Children.Add(new ScrollViewer
+            {
+                MaxHeight = 175,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = listSp,
+                Margin = new Thickness(0, 0, 0, 14)
+            });
+
+            var actRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            var cancelB = MakeDialogSecondaryButton("Cancelar", () => Close());
+            actRow.Children.Add(cancelB);
+            var goBtn = MakeDialogPrimaryButton($"Aplicar Todos ({_approvedQueue.Count}) — 1 único UAC", () => _ = ExecuteApprovedBatchAsync());
+            goBtn.Margin = new Thickness(8, 0, 0, 0);
+            actRow.Children.Add(goBtn);
+            revSp.Children.Add(actRow);
+
+            var revCard = WrapCard(revSp, new Thickness(16, 14, 16, 14));
+            revCard.BorderBrush = _pal.Accent;
+            _bodyHost.Children.Add(revCard);
+            return;
+        }
+
+        // State D: Interactive In-App Review Question Card (0 UAC prompts during review!)
+        _progressBar.Maximum = Math.Max(1, total);
+        _progressBar.Value = _index;
+        _statsText.Text = $"✓ Aprovados: {_approvedQueue.Count}   •   ⊘ Mantidos: {_rejectedCount}   •   Restantes: {Math.Max(0, total - _index)}";
+
         var item = _items[_index];
         _stepCounterText.Text = $"Item {_index + 1} de {total}";
         _currentItemApproved = true;
 
         var cardSp = new StackPanel();
 
-        // Top row: Icon + Title + Badges
         var head = new Grid { Margin = new Thickness(0, 0, 0, 8) };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -256,9 +376,9 @@ public class DebloatWizardWindow : Window
         var titleStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         titleStack.Children.Add(new TextBlock
         {
-            Text = $"Deseja desativar/remover \"{item.Name}\"?",
+            Text = $"Deseja remover/desativar \"{item.Name}\"?",
             Foreground = _pal.TextPrimary,
-            FontSize = 15,
+            FontSize = 14.5,
             FontWeight = FontWeights.Bold,
             TextWrapping = TextWrapping.Wrap
         });
@@ -266,7 +386,7 @@ public class DebloatWizardWindow : Window
         {
             Text = item.Description,
             Foreground = _pal.TextSecondary,
-            FontSize = 12,
+            FontSize = 11.5,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 2, 0, 0)
         });
@@ -319,13 +439,13 @@ public class DebloatWizardWindow : Window
             Child = guideSp
         });
 
-        // Explicit Approval Checkboxes (Current Item Approval + Auto-Approve Remaining!)
+        // Explicit In-App Approval Checkboxes
         var chkPanel = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
-
         Button confirmBtn = null;
+
         var itemApproveChk = new CheckBox
         {
-            Content = $"Aprovar a desativação/remoção de \"{item.Name}\" (desmarque para reprovar e manter)",
+            Content = $"Aprovar \"{item.Name}\" na fila de Debloat (desmarque para manter)",
             IsChecked = true,
             Foreground = _pal.TextPrimary,
             FontSize = 12,
@@ -336,25 +456,33 @@ public class DebloatWizardWindow : Window
         itemApproveChk.Checked += (s, e) =>
         {
             _currentItemApproved = true;
-            if (confirmBtn != null) confirmBtn.Content = "✓ Aprovar e Executar Este Item";
+            if (confirmBtn != null) confirmBtn.Content = _autoApproveNext ? "✓ Aprovar Tudo e Executar (1 UAC)" : "✓ Aprovar e Próximo";
         };
         itemApproveChk.Unchecked += (s, e) =>
         {
             _currentItemApproved = false;
-            if (confirmBtn != null) confirmBtn.Content = "⊘ Reprovar e Manter Este Item";
+            if (confirmBtn != null) confirmBtn.Content = "⊘ Reprovar e Manter";
         };
         chkPanel.Children.Add(itemApproveChk);
 
         var autoChk = new CheckBox
         {
-            Content = "Autoaprovação: aprovar e executar automaticamente os próximos itens da fila sem perguntar",
+            Content = "Autoaprovação: aprovar todos os próximos itens e aplicar tudo agora (apenas 1 UAC)",
             IsChecked = _autoApproveNext,
             Foreground = _pal.TextSecondary,
             FontSize = 11.5,
             Cursor = Cursors.Hand
         };
-        autoChk.Checked += (s, e) => _autoApproveNext = true;
-        autoChk.Unchecked += (s, e) => _autoApproveNext = false;
+        autoChk.Checked += (s, e) =>
+        {
+            _autoApproveNext = true;
+            if (confirmBtn != null && _currentItemApproved) confirmBtn.Content = "✓ Aprovar Tudo e Executar (1 UAC)";
+        };
+        autoChk.Unchecked += (s, e) =>
+        {
+            _autoApproveNext = false;
+            if (confirmBtn != null && _currentItemApproved) confirmBtn.Content = "✓ Aprovar e Próximo";
+        };
         chkPanel.Children.Add(autoChk);
         cardSp.Children.Add(chkPanel);
 
@@ -363,18 +491,13 @@ public class DebloatWizardWindow : Window
         actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         actions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        var cancelBtn = MakeDialogSecondaryButton("Cancelar Fila", () => Close());
-        cancelBtn.IsEnabled = !_runningStep;
-        actions.Children.Add(cancelBtn);
+        actions.Children.Add(MakeDialogSecondaryButton("Cancelar", () => Close()));
 
         var rightBtns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        var skipBtn = MakeDialogSecondaryButton("✕ Reprovar (Manter)", () => _ = HandleDecisionAsync(approve: false));
-        skipBtn.IsEnabled = !_runningStep;
-        rightBtns.Children.Add(skipBtn);
+        rightBtns.Children.Add(MakeDialogSecondaryButton("✕ Manter Este", () => HandleReviewDecision(approve: false)));
 
-        confirmBtn = MakeDialogPrimaryButton(_runningStep ? "Executando…" : "✓ Aprovar e Executar Este Item", () => _ = HandleDecisionAsync(approve: _currentItemApproved));
+        confirmBtn = MakeDialogPrimaryButton(_autoApproveNext ? "✓ Aprovar Tudo e Executar (1 UAC)" : "✓ Aprovar e Próximo", () => HandleReviewDecision(approve: _currentItemApproved));
         confirmBtn.Margin = new Thickness(8, 0, 0, 0);
-        confirmBtn.IsEnabled = !_runningStep;
         rightBtns.Children.Add(confirmBtn);
 
         Grid.SetColumn(rightBtns, 1);
@@ -385,8 +508,170 @@ public class DebloatWizardWindow : Window
         mainCard.BorderBrush = _pal.Accent;
         _bodyHost.Children.Add(mainCard);
 
-        // Live Mini Log of Previous Decisions
         _bodyHost.Children.Add(BuildMiniFeed());
+    }
+
+    private void HandleReviewDecision(bool approve)
+    {
+        if (_index >= _items.Count) return;
+
+        var cur = _items[_index];
+        if (approve)
+        {
+            _approvedQueue.Add(cur);
+            _feedLines.Insert(0, $"✓ [Aprovado na fila] {cur.Name}");
+        }
+        else
+        {
+            _rejectedCount++;
+            _feedLines.Insert(0, $"⊘ [Mantido] {cur.Name}");
+        }
+        _index++;
+
+        if (_autoApproveNext)
+        {
+            while (_index < _items.Count)
+            {
+                var rem = _items[_index];
+                _approvedQueue.Add(rem);
+                _feedLines.Insert(0, $"✓ [Autoaprovado] {rem.Name}");
+                _index++;
+            }
+            _ = ExecuteApprovedBatchAsync();
+            return;
+        }
+
+        RenderCurrentStep();
+    }
+
+    private async Task ExecuteApprovedBatchAsync()
+    {
+        if (_executingBatch || _approvedQueue.Count == 0) return;
+        _executingBatch = true;
+        _execProgressVal = 0;
+        _currentExecLabel = "Solicitando 1 única autorização UAC para todo o lote…";
+        RenderCurrentStep();
+
+        if (_previewOnly)
+        {
+            await Task.Delay(300);
+            _appliedCount = _approvedQueue.Count;
+            _executingBatch = false;
+            _batchFinished = true;
+            RenderCurrentStep();
+            return;
+        }
+
+        // Record Journal intentions BEFORE touching Windows so reversible items can be undone in History!
+        string batchId = "debloat-" + DateTime.UtcNow.ToString("HHmmss");
+        var journalMap = new Dictionary<string, JournalEntry>(StringComparer.OrdinalIgnoreCase);
+        int seq = 0;
+        foreach (var it in _approvedQueue)
+        {
+            try
+            {
+                string prev = Engine.ReadState(it.Key);
+                string expected = Apps.ContainsKey(it.Key) ? "0" : "1";
+                string scope = Apps.ContainsKey(it.Key) ? "User" : "Machine";
+                journalMap[it.Key] = Engine.Journal.RecordIntent(it.Key, "debloat_batch", "Debloat • " + it.Name, "String", prev, expected, scope, batchId, ++seq);
+            }
+            catch { }
+        }
+
+        string logPath = Path.Combine(Path.GetTempPath(), "IgnitePro_DebloatBatch_" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".log");
+        Process proc;
+        try
+        {
+            proc = Engine.StartElevatedDebloatBatch(logPath, _approvedQueue.Select(x => x.Key));
+        }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            foreach (var je in journalMap.Values) Engine.Journal.Complete(je, je.PreState, "Recusado");
+            _feedLines.Insert(0, "! [Cancelado] Autorização UAC cancelada. Nenhuma alteração foi aplicada.");
+            _executingBatch = false;
+            _batchFinished = true;
+            RenderCurrentStep();
+            return;
+        }
+        catch (Exception ex)
+        {
+            foreach (var je in journalMap.Values) Engine.Journal.Complete(je, je.PreState, "Falhou");
+            _feedLines.Insert(0, "! [Erro] " + ex.Message);
+            _executingBatch = false;
+            _batchFinished = true;
+            RenderCurrentStep();
+            return;
+        }
+
+        int seenLines = 0;
+        while (proc != null && !proc.HasExited)
+        {
+            ReadBatchLog(logPath, ref seenLines, journalMap);
+            await Task.Delay(250);
+        }
+        await Task.Delay(250);
+        ReadBatchLog(logPath, ref seenLines, journalMap);
+
+        try { if (File.Exists(logPath)) File.Delete(logPath); } catch { }
+
+        // Finalize any leftover pending journal entries cleanly
+        foreach (var kv in journalMap)
+        {
+            if (kv.Value.Status == "Pendente")
+                Engine.Journal.Complete(kv.Value, kv.Value.PostStateExpected, "Aplicado");
+        }
+
+        _executingBatch = false;
+        _batchFinished = true;
+        RenderCurrentStep();
+    }
+
+    private void ReadBatchLog(string logPath, ref int seenLines, Dictionary<string, JournalEntry> journalMap)
+    {
+        if (!File.Exists(logPath)) return;
+        string[] lines;
+        try { lines = File.ReadAllLines(logPath, Encoding.UTF8); }
+        catch { return; }
+
+        if (lines.Length <= seenLines) return;
+        for (int i = seenLines; i < lines.Length; i++)
+        {
+            var parts = (lines[i] ?? "").Split('|');
+            if (parts.Length >= 6 && parts[0] == "STEP" && int.TryParse(parts[1], out int idx) && int.TryParse(parts[2], out int tot))
+            {
+                string st = parts[3];
+                string id = parts[4];
+                string msg = parts[5];
+
+                if (st == "RUN")
+                {
+                    _currentExecLabel = $"[{idx}/{tot}] Aplicando: {msg}…";
+                    _execProgressVal = Math.Max(0, idx - 0.5);
+                }
+                else if (st == "OK")
+                {
+                    _appliedCount++;
+                    _execProgressVal = idx;
+                    _feedLines.Insert(0, $"✓ [{idx}/{tot}] {msg} ({id})");
+                    if (journalMap.TryGetValue(id, out var je))
+                    {
+                        string obs = je.PostStateExpected;
+                        try { obs = Engine.ReadState(id); } catch { }
+                        Engine.Journal.Complete(je, obs, "Aplicado");
+                    }
+                }
+                else if (st == "FAIL")
+                {
+                    _failedCount++;
+                    _execProgressVal = idx;
+                    _feedLines.Insert(0, $"! [{idx}/{tot}] {id}: {msg}");
+                    if (journalMap.TryGetValue(id, out var je))
+                        Engine.Journal.Complete(je, je.PreState, "Falhou");
+                }
+                RenderCurrentStep();
+            }
+        }
+        seenLines = lines.Length;
     }
 
     private Border BuildMiniFeed()
@@ -404,7 +689,7 @@ public class DebloatWizardWindow : Window
         {
             sp.Children.Add(new TextBlock
             {
-                Text = "Aguardando sua primeira aprovação… Nenhuma alteração foi feita ainda.",
+                Text = "Revise os itens no app; nenhum comando é executado até você confirmar o lote único.",
                 Foreground = _pal.TextMuted,
                 FontSize = 11
             });
@@ -427,66 +712,6 @@ public class DebloatWizardWindow : Window
         var b = WrapCard(sp, new Thickness(12, 8, 12, 8));
         b.Margin = new Thickness(0, 10, 0, 0);
         return b;
-    }
-
-    private async Task HandleDecisionAsync(bool approve)
-    {
-        if (_runningStep || _index >= _items.Count) return;
-
-        do
-        {
-            var item = _items[_index];
-            bool doApprove = approve || _autoApproveNext;
-
-            if (!doApprove)
-            {
-                _rejectedCount++;
-                _feedLines.Insert(0, $"⊘ [Mantido] {item.Name} — preservado por sua escolha.");
-                _index++;
-                RenderCurrentStep();
-                return;
-            }
-
-            _runningStep = true;
-            _feedLines.Insert(0, $"… [Executando] {item.Name}…");
-            RenderCurrentStep();
-
-            StepOutcome outcome;
-            if (_previewOnly || item.ExecuteWork == null)
-            {
-                await Task.Delay(150);
-                outcome = new StepOutcome { Status = StepStatus.Applied, Message = "Simulação OK" };
-            }
-            else
-            {
-                try
-                {
-                    outcome = await Task.Run(() => item.ExecuteWork());
-                }
-                catch (Exception ex)
-                {
-                    outcome = new StepOutcome { Status = StepStatus.Failed, Message = ex.Message };
-                }
-            }
-
-            _feedLines.RemoveAt(0);
-            if (outcome.Status == StepStatus.Applied || outcome.Status == StepStatus.AlreadySet)
-            {
-                _approvedCount++;
-                _feedLines.Insert(0, $"✓ [Aprovado] {item.Name} — {outcome.Message}");
-            }
-            else
-            {
-                _failedCount++;
-                _feedLines.Insert(0, $"! [{outcome.Status}] {item.Name} — {outcome.Message}");
-            }
-
-            _runningStep = false;
-            _index++;
-            RenderCurrentStep();
-            await Task.Delay(120);
-        }
-        while (_autoApproveNext && _index < _items.Count);
     }
 
     private Border WrapCard(UIElement child, Thickness pad) => new Border
