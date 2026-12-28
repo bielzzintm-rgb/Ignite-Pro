@@ -240,8 +240,39 @@ public partial class MainWindow
         var countLbl = new TextBlock { Foreground = _pal.TextMuted, FontSize = 11, Margin = new Thickness(2, 0, 0, 6) };
         _body.Children.Add(countLbl);
 
+        // Driver Booster-style green "Atualizados (N)" section header + clean list!
+        var updatedSectionSp = new StackPanel();
+        var updatedHeaderGrid = new Grid { Margin = new Thickness(0, 2, 0, 8) };
+        updatedHeaderGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        updatedHeaderGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        updatedHeaderGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var updIco = VectorIcons.Create("check", ThemePalette.B("#22C55E"), 16);
+        updIco.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+        updatedHeaderGrid.Children.Add(updIco);
+
+        var updatedSectionTitle = new TextBlock
+        {
+            Text = $"Atualizados ({inv.TotalCount - inv.ErrorCount})",
+            Foreground = ThemePalette.B("#22C55E"),
+            FontSize = 13.5,
+            FontWeight = FontWeights.Bold,
+            Margin = new Thickness(8, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(updatedSectionTitle, 1);
+        updatedHeaderGrid.Children.Add(updatedSectionTitle);
+
+        var updatedSectionSub = MakeBadge("Não precisam de atualização", accentStyle: true);
+        Grid.SetColumn(updatedSectionSub, 2);
+        updatedHeaderGrid.Children.Add(updatedSectionSub);
+
+        updatedSectionSp.Children.Add(updatedHeaderGrid);
+        updatedSectionSp.Children.Add(new Border { Height = 1, Background = _pal.Divider, Margin = new Thickness(0, 0, 0, 4) });
+
         var listHost = new StackPanel();
-        _body.Children.Add(MakeCard(listHost, new Thickness(14, 6, 14, 6)));
+        updatedSectionSp.Children.Add(listHost);
+        _body.Children.Add(MakeCard(updatedSectionSp, new Thickness(14, 10, 14, 8)));
 
         Action renderDrivers = () =>
         {
@@ -258,7 +289,9 @@ public partial class MainWindow
                 return true;
             }).ToList();
 
-            countLbl.Text = $"Exibindo {Math.Min(filtered.Count, 80)} de {filtered.Count} driver(s) ({inv.TotalCount} assinados no sistema)";
+            int upToDateCount = filtered.Count(d => !d.HasError);
+            updatedSectionTitle.Text = $"Drivers Atualizados ({upToDateCount})";
+            countLbl.Text = $"Exibindo {Math.Min(filtered.Count, 80)} de {filtered.Count} driver(s) ({inv.TotalCount} verificados no sistema)";
 
             if (filtered.Count == 0)
             {
@@ -274,11 +307,47 @@ public partial class MainWindow
 
                 var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                 var catBadge = MakeBadge(d.Category);
-                catBadge.Margin = new Thickness(0, 0, 6, 0);
+                catBadge.Margin = new Thickness(0, 0, 8, 0);
                 right.Children.Add(catBadge);
 
-                string stText = d.HasError ? $"Erro ({d.ErrorCode})" : d.IsOld ? "Antigo (>2 anos)" : "Atualizado";
-                right.Children.Add(MakeBadge(stText, accentStyle: d.HasError || !d.IsOld));
+                // Driver Booster-style clear green "✓ Atualizado" status pill (or red Error pill if device has error)
+                if (d.HasError)
+                {
+                    var errPill = new Border
+                    {
+                        Background = ThemePalette.B("#22EF4444"),
+                        BorderBrush = ThemePalette.B("#EF4444"),
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(10),
+                        Padding = new Thickness(9, 2.5, 9, 2.5),
+                        Child = new TextBlock { Text = $"Com Erro ({d.ErrorCode})", Foreground = ThemePalette.B("#FCA5A5"), FontSize = 10.5, FontWeight = FontWeights.SemiBold }
+                    };
+                    right.Children.Add(errPill);
+                }
+                else
+                {
+                    var okSp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                    okSp.Children.Add(VectorIcons.Create("check", ThemePalette.B("#22C55E"), 12));
+                    okSp.Children.Add(new TextBlock
+                    {
+                        Text = "Atualizado",
+                        Foreground = ThemePalette.B(_theme == AppTheme.Light ? "#15803D" : "#86EFAC"),
+                        FontSize = 10.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Margin = new Thickness(5, 0, 0, 0),
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                    var okPill = new Border
+                    {
+                        Background = ThemePalette.B(_theme == AppTheme.Light ? "#F0FDF4" : "#1C22C55E"),
+                        BorderBrush = ThemePalette.B(_theme == AppTheme.Light ? "#BBF7D0" : "#5522C55E"),
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(10),
+                        Padding = new Thickness(9, 2.5, 10, 2.5),
+                        Child = okSp
+                    };
+                    right.Children.Add(okPill);
+                }
 
                 string iconKey = d.Category == "Vídeo / GPU" ? "gpu"
                                : d.Category == "Rede" ? "network"
