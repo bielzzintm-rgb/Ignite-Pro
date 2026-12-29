@@ -135,6 +135,153 @@ public static class StartupModeHelper
         return (sp > 0 ? inner.Substring(0, sp) : inner).Trim().Trim('"');
     }
 
+    public static (string exePath, string args) SplitExecutableAndArgs(string commandLine)
+    {
+        string inner = UnwrapCommand(commandLine);
+        if (string.IsNullOrWhiteSpace(inner)) return ("", "");
+
+        if (inner.StartsWith("\""))
+        {
+            int endQuote = inner.IndexOf('"', 1);
+            if (endQuote > 1)
+                return (inner.Substring(1, endQuote - 1).Trim(), inner.Substring(endQuote + 1).Trim());
+        }
+
+        int exeIdx = inner.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
+        if (exeIdx > 0)
+            return (inner.Substring(0, exeIdx + 4).Trim().Trim('"'), inner.Substring(exeIdx + 4).Trim());
+
+        int sp = inner.IndexOf(' ');
+        if (sp > 0)
+            return (inner.Substring(0, sp).Trim().Trim('"'), inner.Substring(sp + 1).Trim());
+
+        return (inner.Trim().Trim('"'), "");
+    }
+
+    public static string AppendNativeSilentFlag(string exePath, string existingArgs)
+    {
+        string args = (existingArgs ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(exePath)) return args;
+        string fileName = Path.GetFileName(exePath);
+        if (NativeSilentFlagsByExe.TryGetValue(fileName, out string nativeFlag) &&
+            args.IndexOf(nativeFlag, StringComparison.OrdinalIgnoreCase) < 0)
+        {
+            return string.IsNullOrWhiteSpace(args) ? nativeFlag : (args + " " + nativeFlag);
+        }
+        return args;
+    }
+
+    public static string StartupFolderPath => Environment.GetFolderPath(Environment.SpecialFolder.Startup);
+
+    public static string SanitizeShortcutName(string name)
+    {
+        string s = Regex.Replace((name ?? "App").Trim(), @"[\\/:*?""<>|]", "").Trim();
+        return string.IsNullOrWhiteSpace(s) ? "AppInicializacao" : s;
+    }
+
+    public static string GetStartupShortcutPath(string name) =>
+        Path.Combine(StartupFolderPath, SanitizeShortcutName(name) + ".lnk");
+
+    /// <summary>
+    /// Creates a native Windows Startup folder .lnk pointing DIRECTLY to the real app .exe with
+    /// WindowStyle = 7 (SW_SHOWMINNOACTIVE / Minimized) + native silent flag if supported.
+    /// Windows Task Manager displays the REAL app name, icon, and publisher — NEVER Ignite Pro!
+    /// </summary>
+    public static bool CreateBackgroundStartupShortcut(string name, string commandLine)
+    {
+        var (exePath, rawArgs) = SplitExecutableAndArgs(commandLine);
+        if (string.IsNullOrWhiteSpace(exePath)) return false;
+
+        string finalArgs = AppendNativeSilentFlag(exePath, rawArgs);
+        string lnkPath = GetStartupShortcutPath(name);
+        Directory.CreateDirectory(StartupFolderPath);
+
+        Type shellType = Type.GetTypeFromProgID("WScript.Shell");
+        if (shellType == null) return false;
+        dynamic shell = null;
+        try
+        {
+            shell = Activator.CreateInstance(shellType);
+            dynamic sc = shell.CreateShortcut(lnkPath);
+            sc.TargetPath = exePath;
+            sc.Arguments = finalArgs;
+            sc.WorkingDirectory = Path.GetDirectoryName(exePath) ?? "";
+            sc.WindowStyle = 7; // SW_SHOWMINNOACTIVE (starts minimized in background natively!)
+            sc.Description = name;
+            sc.Save();
+            return true;
+        }
+        catch { return false; }
+        finally
+        {
+            if (shell != null) { try { Marshal.ReleaseComObject(shell); } catch { } }
+        }
+    }
+
+    public static void DeleteStartupShortcut(string name)
+    {
+        try
+        {
+            string lnkPath = GetStartupShortcutPath(name);
+            if (File.Exists(lnkPath)) File.Delete(lnkPath);
+        }
+        catch { }
+    }
+
+    public class StartupShortcutInfo
+    {
+        public string Name { get; set; } = "";
+        public string ExePath { get; set; } = "";
+        public string Arguments { get; set; } = "";
+        public int WindowStyle { get; set; } = 1;
+        public string FullCommand => string.IsNullOrWhiteSpace(Arguments) ? $"\"{ExePath}\"" : $"\"{ExePath}\" {Arguments}";
+        public bool StartsInBackground => WindowStyle == 7 || IsBackgroundMode(FullCommand);
+    }
+
+    public static List<StartupShortcutInfo> ReadStartupFolderShortcuts()
+    {
+        var list = new List<StartupShortcutInfo>();
+        try
+        {
+            string dir = StartupFolderPath;
+            if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return list;
+            Type shellType = Type.GetTypeFromProgID("WScript.Shell");
+            if (shellType == null) return list;
+
+            dynamic shell = Activator.CreateInstance(shellType);
+            try
+            {
+                foreach (var lnk in Directory.GetFiles(dir, "*.lnk"))
+                {
+                    try
+                    {
+                        dynamic sc = shell.CreateShortcut(lnk);
+                        string target = Convert.ToString(sc.TargetPath) ?? "";
+                        string args = Convert.ToString(sc.Arguments) ?? "";
+                        int ws = 1;
+                        try { ws = Convert.ToInt32(sc.WindowStyle); } catch { }
+                        if (string.IsNullOrWhiteSpace(target)) continue;
+
+                        list.Add(new StartupShortcutInfo
+                        {
+                            Name = Path.GetFileNameWithoutExtension(lnk),
+                            ExePath = target,
+                            Arguments = args.Trim(),
+                            WindowStyle = ws
+                        });
+                    }
+                    catch { }
+                }
+            }
+            finally
+            {
+                if (shell != null) { try { Marshal.ReleaseComObject(shell); } catch { } }
+            }
+        }
+        catch { }
+        return list;
+    }
+
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
     [DllImport("user32.dll")]
