@@ -242,10 +242,10 @@ class Checks
             "Modo Live: Broker elevado autoriza apenas ações estritas live_hags e live_net_usb");
 
         // --- Ignite Pro 8.0 Final Polish Tests ---
-        Check(Rules.AppVersion == "8.0.0.0" && Rules.DisplayVersion == "8.0",
-            "Versão 8.0: Metadados atualizados para Ignite Pro 8.0 (v8.0.0.0)");
-        Check(UpdateService.IsNewerVersion("7.0.5.3", "8.0.0.0") && !UpdateService.IsNewerVersion("8.0.0.0", "7.0.8.0"),
-            "Updater 8.0: Salta diretamente de qualquer versão anterior para a última release (v8.0.0.0)");
+        Check(Rules.AppVersion.StartsWith("8.0.") && Rules.DisplayVersion == "8.0",
+            "Versão 8.0: Metadados atualizados para Ignite Pro 8.0 (" + Rules.AppVersion + ")");
+        Check(UpdateService.IsNewerVersion("7.0.5.3", "8.0.1.0") && !UpdateService.IsNewerVersion("8.0.1.0", "8.0.0.0"),
+            "Updater 8.0: Salta diretamente de qualquer versão anterior para a última release (v8.0.1.0)");
         Check(SoftwareCatalogEngine.IsTrustedVendorInstallerUrl("https://drivers.amd.com/drivers/installer/26.20/whql/amd-setup.exe") &&
               SoftwareCatalogEngine.IsTrustedVendorInstallerUrl("https://us.download.nvidia.com/nvapp/client/11.0/x64/NVIDIA_app_x64.exe") &&
               !SoftwareCatalogEngine.IsTrustedVendorInstallerUrl("http://drivers.amd.com/setup.exe") &&
@@ -255,6 +255,17 @@ class Checks
         var nvItem = SoftwareCatalogEngine.Catalog.First(x => x.Id == "gpu_nvidia_app");
         Check(amdItem.IsDirectVendorInstaller && nvItem.IsDirectVendorInstaller && !amdItem.IsWebPortalOnly && !nvItem.IsWebPortalOnly,
             "GPU Direto: AMD Adrenalin e NVIDIA App usam download e execução direta no app (sem abrir navegador)");
+        string argsWithLoc = SoftwareCatalogEngine.BuildWingetInstallArgs("RARLab.WinRAR", @"D:\Programas\WinRAR");
+        Check(argsWithLoc.Contains("--location \"D:\\Programas\\WinRAR\""),
+            "Instalador: Suporta diretório personalizado (--location) no winget");
+        string argsSanitized = SoftwareCatalogEngine.BuildWingetInstallArgs("RARLab.WinRAR", "D:\\Apps\" && calc");
+        Check(!argsSanitized.Contains("\" &&"),
+            "Instalador: Sanitiza aspas em diretório personalizado evitando injeção");
+        var winrarItem = SoftwareCatalogEngine.Catalog.First(x => x.Id == "ut_winrar");
+        var vcItem = SoftwareCatalogEngine.Catalog.First(x => x.Id == "rt_vcredist_all");
+        Check(winrarItem.SupportsCustomLocation && !vcItem.SupportsCustomLocation &&
+              SoftwareCatalogEngine.GetDefaultInstallFolder(winrarItem).Contains("WinRAR"),
+            "Instalador: Sugere pasta padrão dedicada para apps e pasta do sistema para runtimes C++/DirectX");
 
         Console.WriteLine($"\nTOTAL: {count} testes automatizados aprovados com sucesso!");
     }
