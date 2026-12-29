@@ -1,5 +1,7 @@
 using System;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 
 public enum AppTheme
@@ -226,5 +228,103 @@ public class ThemePalette
             GlowColor = C("#8B5CF6"),
             SparkGridColor = C("#2294A3B8")
         };
+    }
+
+    /// <summary>
+    /// Modern slim Fluent 2 ScrollBar Style matching the active app theme (Claro / Escuro / Gamer),
+    /// eliminating WPF's default light-gray Windows Aero scrollbar.
+    /// </summary>
+    public Style BuildScrollBarStyle()
+    {
+        string trackBgHex = Kind == AppTheme.Light ? "#00FFFFFF" : "#00FFFFFF";
+        string thumbIdleHex = Kind == AppTheme.Light ? "#CBD5E1" : Kind == AppTheme.Gamer ? "#6B2435" : "#354463";
+        string thumbHoverHex = Kind == AppTheme.Light ? "#94A3B8" : Kind == AppTheme.Gamer ? "#FF2A4B" : "#F43F5E";
+        string thumbDragHex = Kind == AppTheme.Light ? "#E11D48" : Kind == AppTheme.Gamer ? "#FF4D6A" : "#8B5CF6";
+
+        string xaml = $@"
+<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
+       xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'
+       TargetType='{{x:Type ScrollBar}}'>
+  <Setter Property='OverridesDefaultStyle' Value='True'/>
+  <Setter Property='Background' Value='{trackBgHex}'/>
+  <Style.Triggers>
+    <Trigger Property='Orientation' Value='Vertical'>
+      <Setter Property='Width' Value='10'/>
+      <Setter Property='MinWidth' Value='10'/>
+      <Setter Property='Template'>
+        <Setter.Value>
+          <ControlTemplate TargetType='{{x:Type ScrollBar}}'>
+            <Border Background='Transparent' Padding='2,4,2,4'>
+              <Track x:Name='PART_Track' IsDirectionReversed='True'>
+                <Track.DecreaseRepeatButton>
+                  <RepeatButton Command='ScrollBar.PageUpCommand' Opacity='0' Focusable='False'/>
+                </Track.DecreaseRepeatButton>
+                <Track.IncreaseRepeatButton>
+                  <RepeatButton Command='ScrollBar.PageDownCommand' Opacity='0' Focusable='False'/>
+                </Track.IncreaseRepeatButton>
+                <Track.Thumb>
+                  <Thumb>
+                    <Thumb.Template>
+                      <ControlTemplate TargetType='{{x:Type Thumb}}'>
+                        <Border x:Name='ThumbPill' Background='{thumbIdleHex}' CornerRadius='3.5' MinHeight='32'/>
+                        <ControlTemplate.Triggers>
+                          <Trigger Property='IsMouseOver' Value='True'>
+                            <Setter TargetName='ThumbPill' Property='Background' Value='{thumbHoverHex}'/>
+                          </Trigger>
+                          <Trigger Property='IsDragging' Value='True'>
+                            <Setter TargetName='ThumbPill' Property='Background' Value='{thumbDragHex}'/>
+                          </Trigger>
+                        </ControlTemplate.Triggers>
+                      </ControlTemplate>
+                    </Thumb.Template>
+                  </Thumb>
+                </Track.Thumb>
+              </Track>
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Trigger>
+    <Trigger Property='Orientation' Value='Horizontal'>
+      <Setter Property='Height' Value='10'/>
+      <Setter Property='MinHeight' Value='10'/>
+      <Setter Property='Template'>
+        <Setter.Value>
+          <ControlTemplate TargetType='{{x:Type ScrollBar}}'>
+            <Border Background='Transparent' Padding='4,2,4,2'>
+              <Track x:Name='PART_Track' IsDirectionReversed='False'>
+                <Track.DecreaseRepeatButton>
+                  <RepeatButton Command='ScrollBar.PageLeftCommand' Opacity='0' Focusable='False'/>
+                </Track.DecreaseRepeatButton>
+                <Track.IncreaseRepeatButton>
+                  <RepeatButton Command='ScrollBar.PageRightCommand' Opacity='0' Focusable='False'/>
+                </Track.IncreaseRepeatButton>
+                <Track.Thumb>
+                  <Thumb>
+                    <Thumb.Template>
+                      <ControlTemplate TargetType='{{x:Type Thumb}}'>
+                        <Border x:Name='HThumbPill' Background='{thumbIdleHex}' CornerRadius='3.5' MinWidth='32'/>
+                        <ControlTemplate.Triggers>
+                          <Trigger Property='IsMouseOver' Value='True'>
+                            <Setter TargetName='HThumbPill' Property='Background' Value='{thumbHoverHex}'/>
+                          </Trigger>
+                          <Trigger Property='IsDragging' Value='True'>
+                            <Setter TargetName='HThumbPill' Property='Background' Value='{thumbDragHex}'/>
+                          </Trigger>
+                        </ControlTemplate.Triggers>
+                      </ControlTemplate>
+                    </Thumb.Template>
+                  </Thumb>
+                </Track.Thumb>
+              </Track>
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Trigger>
+  </Style.Triggers>
+</Style>";
+
+        return (Style)System.Windows.Markup.XamlReader.Parse(xaml);
     }
 }
