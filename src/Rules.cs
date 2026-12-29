@@ -5,9 +5,9 @@ using System.Text.RegularExpressions;
 
 public static class Rules
 {
-    public const string AppVersion = "8.0.0.0";
+    public const string AppVersion = "8.0.1.0";
     public const string DisplayVersion = "8.0";
-    public const string CatalogVersion = "2026.12.28-r15";
+    public const string CatalogVersion = "2026.12.28-r16";
     public const string Plan = "366ba081-540b-41f0-8485-51edda278bc1";
 
     // Official Windows Power Plan & Subgroup GUIDs
