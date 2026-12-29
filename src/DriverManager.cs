@@ -265,7 +265,9 @@ public static class DriverManager
         });
     }
 
-    // Launches hidden elevated PowerShell WUA Driver Installer that streams real-time per-driver progress to logPath!
+    // Launches hidden elevated PowerShell WUA Driver Installer that downloads ALL pending drivers FIRST
+    // (avoiding network adapter resets dropping subsequent downloads with 0x80240034 / 0x80246007 Code 4!),
+    // installs network drivers LAST, retries downloads up to 3x, accepts EULA, and translates HRESULTs!
     public static Process LaunchTrackedWhqlInstallElevated(string progressLogPath)
     {
         string psFull = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
@@ -277,6 +279,18 @@ $log = '{escapedLog}'
 function Write-Prog([string]$line) {{
     try {{ [System.IO.File]::AppendAllText($log, $line + [Environment]::NewLine, [System.Text.Encoding]::UTF8) }} catch {{}}
 }}
+function Translate-WuaHr([int]$hrInt, [int]$rc) {{
+    $hex = ('0x{{0:X8}}' -f ($hrInt -band 0xFFFFFFFF))
+    switch ($hex) {{
+        '0x80240034' {{ return 'Falha de rede no download (0x80240034)' }}
+        '0x80246007' {{ return 'Pacote não baixado (0x80246007)' }}
+        '0x80070103' {{ return 'Já instalado / versão mais recente ativa' }}
+        '0x8024001E' {{ return 'Serviço Windows Update ocupado (0x8024001E)' }}
+        '0x80240022' {{ return 'Acesso recusado / reinício pendente (0x80240022)' }}
+        '0x800F020B' {{ return 'Dispositivo desconectado ou inativo (0x800F020B)' }}
+        default      {{ return ""Falha (RC=$rc • $hex)"" }}
+    }}
+}}
 Write-Prog 'STAGE|SEARCH|Consultando catálogo oficial Microsoft WHQL...'
 try {{
     $session = New-Object -ComObject Microsoft.Update.Session
@@ -287,31 +301,74 @@ try {{
         Write-Prog 'FINISH|OK|Nenhum driver pendente encontrado no catálogo oficial.'
         exit 0
     }}
-    $okCount = 0
-    $reboot = $false
+
+    # Build ordered list: non-network drivers first, Networking/Net/Wi-Fi drivers LAST!
+    $nonNet = @()
+    $netOnly = @()
     for ($i = 0; $i -lt $total; $i++) {{
         $u = $res.Updates.Item($i)
+        $t = '' + $u.Title
+        $c = '' + $u.DriverClass
+        if ($c -match 'Net|Wi-Fi|Ethernet|Wireless' -or $t -match ' - Net -| - net -|Ethernet|Wi-Fi|Wireless') {{
+            $netOnly += $u
+        }} else {{
+            $nonNet += $u
+        }}
+    }}
+    $ordered = @($nonNet + $netOnly)
+
+    # PHASE 1: Download ALL pending drivers while network is 100% stable (up to 3 retries each + EULA)
+    for ($i = 0; $i -lt $ordered.Count; $i++) {{
+        $u = $ordered[$i]
         $idx = $i + 1
         $title = ($u.Title -replace '\|', ' - ')
+        try {{ if (-not $u.EulaAccepted) {{ $u.AcceptEula() }} }} catch {{}}
+        Write-Prog ""ITEM|$idx|$total|DOWNLOAD|$title|Baixando pacote WHQL...""
+
+        $dlOk = $u.IsDownloaded
+        for ($try = 1; (-not $dlOk) -and ($try -le 3); $try++) {{
+            if ($try -gt 1) {{
+                Write-Prog ""ITEM|$idx|$total|DOWNLOAD|$title|Tentativa $try de 3...""
+                Start-Sleep -Seconds ($try * 3)
+            }}
+            $single = New-Object -ComObject Microsoft.Update.UpdateColl
+            [void]$single.Add($u)
+            $dl = $session.CreateUpdateDownloader()
+            $dl.Updates = $single
+            $dlRes = $dl.Download()
+            if ($u.IsDownloaded -or $dlRes.ResultCode -eq 2 -or $dlRes.ResultCode -eq 3) {{ $dlOk = $true }}
+        }}
+    }}
+
+    # PHASE 2: Install drivers one-by-one (network drivers run last so adapter reset never breaks downloads!)
+    $okCount = 0
+    $reboot = $false
+    for ($i = 0; $i -lt $ordered.Count; $i++) {{
+        $u = $ordered[$i]
+        $idx = $i + 1
+        $title = ($u.Title -replace '\|', ' - ')
+        if (-not $u.IsDownloaded) {{
+            Write-Prog ""ITEM|$idx|$total|FAIL|$title|Falha de rede no download (tente novamente)""
+            continue
+        }}
         $single = New-Object -ComObject Microsoft.Update.UpdateColl
         [void]$single.Add($u)
-
-        Write-Prog ""ITEM|$idx|$total|DOWNLOAD|$title|Baixando...""
-        $dl = $session.CreateUpdateDownloader()
-        $dl.Updates = $single
-        $dlRes = $dl.Download()
-
         Write-Prog ""ITEM|$idx|$total|INSTALL|$title|Instalando agora...""
         $inst = $session.CreateUpdateInstaller()
         $inst.Updates = $single
+        try {{ $inst.ForceQuiet = $true }} catch {{}}
         $instRes = $inst.Install()
         if ($instRes.RebootRequired) {{ $reboot = $true }}
 
-        if ($instRes.ResultCode -eq 2 -or $instRes.ResultCode -eq 3) {{
+        $uHr = 0
+        try {{ $uHr = [int]$instRes.GetUpdateResult(0).HResult }} catch {{}}
+        if ($instRes.ResultCode -eq 2 -or $instRes.ResultCode -eq 3 -or ($uHr -band 0xFFFFFFFF) -eq 0x80070103) {{
             $okCount++
-            Write-Prog ""ITEM|$idx|$total|DONE|$title|Instalado com sucesso""
+            $doneMsg = if (($uHr -band 0xFFFFFFFF) -eq 0x80070103) {{ 'Já atualizado / versão mais recente' }} else {{ 'Instalado com sucesso' }}
+            Write-Prog ""ITEM|$idx|$total|DONE|$title|$doneMsg""
         }} else {{
-            Write-Prog ""ITEM|$idx|$total|FAIL|$title|Código $($instRes.ResultCode)""
+            $reason = Translate-WuaHr $uHr ([int]$instRes.ResultCode)
+            Write-Prog ""ITEM|$idx|$total|FAIL|$title|$reason""
         }}
     }}
     $rbText = if ($reboot) {{ ' (reinício recomendado)' }} else {{ '' }}

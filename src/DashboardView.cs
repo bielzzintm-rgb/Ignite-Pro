@@ -49,7 +49,8 @@ public partial class MainWindow
             FontSize = 11,
             FontWeight = FontWeights.SemiBold,
             Margin = new Thickness(6, 0, 0, 0),
-            VerticalAlignment = VerticalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap
         };
         pillRow.Children.Add(pillTxt);
         statusRow.Children.Add(new Border
@@ -114,7 +115,7 @@ public partial class MainWindow
         _body.Children.Add(headSplit);
 
         _body.Children.Add(new Border { Height = 1, Background = _pal.Divider, Margin = new Thickness(0, 2, 0, 12) });
-        _body.Children.Add(new TextBlock { Text = "Painel de Desempenho em Tempo Real (Hardware Telemetry)", Foreground = _pal.TextPrimary, FontSize = 15, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 10) });
+        _body.Children.Add(new TextBlock { Text = "Painel de Desempenho em Tempo Real (Hardware Telemetry)", Foreground = _pal.TextPrimary, FontSize = 15, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 10), TextWrapping = TextWrapping.Wrap });
 
         if (isLight) BuildLightDashboardCards();
         else BuildDarkDashboardCards();

@@ -20,10 +20,10 @@ using Forms = System.Windows.Forms;
 using static Engine;
 using static Rules;
 
-[assembly: System.Reflection.AssemblyVersion("9.0.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("9.0.1.0")]
+[assembly: System.Reflection.AssemblyVersion("9.0.2.0")]
+[assembly: System.Reflection.AssemblyFileVersion("9.0.2.0")]
 [assembly: System.Reflection.AssemblyProduct("Ignite Pro")]
-[assembly: System.Reflection.AssemblyTitle("Ignite Pro 9.0 (v9.0.1.0)")]
+[assembly: System.Reflection.AssemblyTitle("Ignite Pro 9.0 (v9.0.2.0)")]
 [assembly: System.Reflection.AssemblyCompany("Ignite Pro Open Source Project")]
 [assembly: System.Reflection.AssemblyDescription("Otimizador de desempenho, telemetria e central gamer open-source para Windows 10/11 (x64)")]
 [assembly: System.Reflection.AssemblyCopyright("Copyright (c) Ignite Pro Contributors (MIT License)")]
@@ -131,14 +131,15 @@ public partial class MainWindow : Window
     private string _activeGameDetected = "";
 
     private double EffectiveWidth => ActualWidth > 100 ? ActualWidth : Width;
-    private int GetResponsiveBucket(double w) => w < 920 ? 0 : (w < 1160 ? 1 : 2);
-    private bool IsCompactViewport => GetResponsiveBucket(EffectiveWidth) == 0;
-    private bool IsMediumViewport => GetResponsiveBucket(EffectiveWidth) <= 1;
+    private int GetResponsiveBucket(double w) => w < 740 ? 0 : (w < 920 ? 1 : (w < 1160 ? 2 : 3));
+    private bool IsUltraCompactViewport => GetResponsiveBucket(EffectiveWidth) == 0;
+    private bool IsCompactViewport => GetResponsiveBucket(EffectiveWidth) <= 1;
+    private bool IsMediumViewport => GetResponsiveBucket(EffectiveWidth) <= 2;
 
     private System.Windows.Controls.Primitives.UniformGrid MakeResponsiveUniformGrid(int wideCols, int medCols, int compactCols)
     {
         int b = GetResponsiveBucket(EffectiveWidth);
-        int cols = b == 2 ? wideCols : (b == 1 ? medCols : compactCols);
+        int cols = b == 3 ? wideCols : (b == 2 ? medCols : compactCols);
         return new System.Windows.Controls.Primitives.UniformGrid { Columns = Math.Max(1, cols) };
     }
 
@@ -183,17 +184,18 @@ public partial class MainWindow : Window
     {
         try
         {
+            var up = TimeSpan.FromMilliseconds(GetTickCount64());
+            string upText = Rules.FormatTaskManagerUptime(up);
             if (_uptimeTitleText != null)
             {
-                var up = TimeSpan.FromMilliseconds(GetTickCount64());
-                _uptimeTitleText.Text = Rules.FormatTaskManagerUptime(up);
+                _uptimeTitleText.Text = upText;
             }
             if (_clockTitleText != null)
             {
                 var now = DateTime.Now;
                 _clockTitleText.Text = now.ToString("HH:mm:ss");
                 if (_clockPillBorder != null)
-                    _clockPillBorder.ToolTip = now.ToString("dddd, dd/MM/yyyy — HH:mm:ss");
+                    _clockPillBorder.ToolTip = now.ToString("dddd, dd/MM/yyyy — HH:mm:ss") + $"\nComputador ligado há: {upText}";
             }
         }
         catch { }
@@ -251,6 +253,21 @@ public partial class MainWindow : Window
                     mmi.ptMaxSize.y = Math.Abs(mi.rcWork.bottom - mi.rcWork.top);
                 }
             }
+            // Enforce DPI-scaled MinWidth/MinHeight on the Win32 HWND so Windows NEVER shrinks
+            // the window below WPF's layout width (which previously clipped the right-edge buttons!).
+            double dpiX = 1.0, dpiY = 1.0;
+            try
+            {
+                var src = PresentationSource.FromVisual(this);
+                if (src?.CompositionTarget != null)
+                {
+                    dpiX = src.CompositionTarget.TransformToDevice.M11;
+                    dpiY = src.CompositionTarget.TransformToDevice.M22;
+                }
+            }
+            catch { }
+            mmi.ptMinTrackSize.x = Math.Max(mmi.ptMinTrackSize.x, (int)Math.Ceiling(MinWidth * dpiX));
+            mmi.ptMinTrackSize.y = Math.Max(mmi.ptMinTrackSize.y, (int)Math.Ceiling(MinHeight * dpiY));
             Marshal.StructureToPtr(mmi, lParam, true);
             handled = true;
         }
@@ -309,12 +326,12 @@ public partial class MainWindow : Window
         _captureDir = captureDir;
         Title = "Ignite Pro 9.0 — PC System Optimizer";
         var wa = SystemParameters.WorkArea;
-        Width = string.IsNullOrEmpty(_captureDir) ? Math.Min(1260, Math.Max(820, Math.Floor(wa.Width * 0.92))) : 1260;
+        Width = string.IsNullOrEmpty(_captureDir) ? Math.Min(1260, Math.Max(780, Math.Floor(wa.Width * 0.92))) : 1260;
         Height = string.IsNullOrEmpty(_captureDir) ? Math.Min(736, Math.Max(560, Math.Floor(wa.Height * 0.92))) : 736;
-        MinWidth = 760;
-        MinHeight = 540;
+        MinWidth = 600;
+        MinHeight = 520;
         _lastResponsiveBucket = GetResponsiveBucket(Width);
-        _sidebarCollapsed = _lastResponsiveBucket == 0;
+        _sidebarCollapsed = _lastResponsiveBucket <= 1;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.CanResize;
@@ -367,7 +384,7 @@ public partial class MainWindow : Window
             if (b != _lastResponsiveBucket)
             {
                 _lastResponsiveBucket = b;
-                if (!_sidebarManualToggle) _sidebarCollapsed = (b == 0);
+                if (!_sidebarManualToggle) _sidebarCollapsed = (b <= 1);
                 BuildShellAndDraw(preserveScroll: true);
             }
         };
@@ -628,7 +645,11 @@ public partial class MainWindow : Window
         tbGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         tbGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var leftTitle = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 6, 0) };
+        var leftTitle = new Grid { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 6, 0) };
+        leftTitle.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        leftTitle.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        leftTitle.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
         var toggleSideBtn = MakeCaptionBtn("☰", "Alternar barra lateral", () =>
         {
             _sidebarManualToggle = true;
@@ -637,12 +658,21 @@ public partial class MainWindow : Window
         }, false);
         toggleSideBtn.Width = 34;
         toggleSideBtn.Height = 32;
+        Grid.SetColumn(toggleSideBtn, 0);
         leftTitle.Children.Add(toggleSideBtn);
 
-        leftTitle.Children.Add(VectorIcons.CreateLogo(18));
+        var tbLogo = VectorIcons.CreateLogo(18);
+        if (tbLogo is FrameworkElement logoFe)
+        {
+            logoFe.VerticalAlignment = VerticalAlignment.Center;
+            logoFe.Margin = new Thickness(2, 0, 0, 0);
+        }
+        Grid.SetColumn(tbLogo, 1);
+        leftTitle.Children.Add(tbLogo);
+
         string titleSuffix = Engine.GamerModeActive
-            ? " (Modo Gamer)"
-            : (_theme == AppTheme.Gamer ? " (Gamer)" : "");
+            ? (IsUltraCompactViewport ? "" : " (Modo Gamer)")
+            : (_theme == AppTheme.Gamer && !IsUltraCompactViewport ? " (Gamer)" : "");
         string titleBase = IsCompactViewport ? "Ignite Pro 9.0" : "Ignite Pro 9.0 — PC System Optimizer";
         _titleBarText = new TextBlock
         {
@@ -650,55 +680,60 @@ public partial class MainWindow : Window
             Foreground = _pal.TextSecondary,
             FontSize = 12,
             FontWeight = FontWeights.SemiBold,
-            Margin = new Thickness(8, 0, 0, 0),
+            Margin = new Thickness(7, 0, 4, 0),
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
+        Grid.SetColumn(_titleBarText, 2);
         leftTitle.Children.Add(_titleBarText);
         tbGrid.Children.Add(leftTitle);
 
         var winControls = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Stretch };
 
-        // Uptime Pill (Tempo de atividade do PC igual ao Gerenciador de Tarefas: d:HH:mm:ss)
-        var uptimeRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        uptimeRow.Children.Add(VectorIcons.Create("timer", _pal.Accent, 13));
-        if (!IsCompactViewport)
+        // Uptime Pill (shown on >= 740px; on ultra-compact 600-739px it's shown inside the Clock tooltip so ─ □ ✕ never clip!)
+        _uptimeTitleText = null;
+        if (!IsUltraCompactViewport)
         {
-            uptimeRow.Children.Add(new TextBlock
+            var uptimeRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            uptimeRow.Children.Add(VectorIcons.Create("timer", _pal.Accent, 13));
+            if (!IsCompactViewport)
             {
-                Text = "Ligado",
-                Foreground = _pal.TextMuted,
-                FontSize = 10.5,
-                Margin = new Thickness(5, 0, 4, 0),
+                uptimeRow.Children.Add(new TextBlock
+                {
+                    Text = "Ligado",
+                    Foreground = _pal.TextMuted,
+                    FontSize = 10.5,
+                    Margin = new Thickness(5, 0, 4, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+            _uptimeTitleText = new TextBlock
+            {
+                Text = FormatTaskManagerUptime(TimeSpan.FromMilliseconds(GetTickCount64())),
+                Foreground = _pal.TextPrimary,
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(IsCompactViewport ? 4 : 0, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center
-            });
+            };
+            uptimeRow.Children.Add(_uptimeTitleText);
+            var uptimePill = new Border
+            {
+                Background = _pal.SubSurfaceBg,
+                BorderBrush = _pal.Border,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(7),
+                Height = 28,
+                Padding = new Thickness(IsCompactViewport ? 6 : 8, 0, IsCompactViewport ? 6 : 8, 0),
+                Margin = new Thickness(0, 0, 6, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = "Tempo do computador ligado (igual ao Gerenciador de Tarefas — dias:horas:min:seg)",
+                Child = uptimeRow
+            };
+            WindowChrome.SetIsHitTestVisibleInChrome(uptimePill, true);
+            winControls.Children.Add(uptimePill);
         }
-        _uptimeTitleText = new TextBlock
-        {
-            Text = FormatTaskManagerUptime(TimeSpan.FromMilliseconds(GetTickCount64())),
-            Foreground = _pal.TextPrimary,
-            FontFamily = new FontFamily("Consolas"),
-            FontSize = 11.5,
-            FontWeight = FontWeights.SemiBold,
-            Margin = new Thickness(IsCompactViewport ? 4 : 0, 0, 0, 0),
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        uptimeRow.Children.Add(_uptimeTitleText);
-        var uptimePill = new Border
-        {
-            Background = _pal.SubSurfaceBg,
-            BorderBrush = _pal.Border,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(7),
-            Height = 28,
-            Padding = new Thickness(IsCompactViewport ? 6 : 8, 0, IsCompactViewport ? 6 : 8, 0),
-            Margin = new Thickness(0, 0, 6, 0),
-            VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = "Tempo do computador ligado (igual ao Gerenciador de Tarefas — dias:horas:min:seg)",
-            Child = uptimeRow
-        };
-        WindowChrome.SetIsHitTestVisibleInChrome(uptimePill, true);
-        winControls.Children.Add(uptimePill);
 
         // Live Clock Pill (Relógio local em tempo real com segundos: HH:mm:ss)
         var clockRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -724,7 +759,7 @@ public partial class MainWindow : Window
             Padding = new Thickness(IsCompactViewport ? 6 : 8, 0, IsCompactViewport ? 6 : 8, 0),
             Margin = new Thickness(0, 0, 6, 0),
             VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = DateTime.Now.ToString("dddd, dd/MM/yyyy — HH:mm:ss"),
+            ToolTip = DateTime.Now.ToString("dddd, dd/MM/yyyy — HH:mm:ss") + "\nComputador ligado há: " + FormatTaskManagerUptime(TimeSpan.FromMilliseconds(GetTickCount64())),
             Child = clockRow
         };
         WindowChrome.SetIsHitTestVisibleInChrome(_clockPillBorder, true);
@@ -1643,7 +1678,7 @@ public partial class MainWindow : Window
         UpdateLayout();
         SaveVisualPng(Path.Combine(outDir, "39-Gaming-AntiStutter-Registro-Gamer.png"));
 
-        // Capture v9.0 Responsive Compact Window (860x620) on Gaming Mode to prove ZERO right-edge clipping!
+        // Capture v9.0 Responsive Compact Window (860x620) on Gaming Mode + Ultra-Compact (620x640) on Dashboard!
         double origW = Width, origH = Height;
         Width = 860;
         Height = 620;
@@ -1655,6 +1690,19 @@ public partial class MainWindow : Window
         await Task.Delay(500);
         UpdateLayout();
         SaveVisualPng(Path.Combine(outDir, "43-JanelaPequena-860x620-Gaming-Responsivo.png"));
+
+        _theme = AppTheme.Dark;
+        _page = AppPage.Dashboard;
+        Width = 620;
+        Height = 640;
+        _lastResponsiveBucket = GetResponsiveBucket(620);
+        _sidebarCollapsed = true;
+        BuildShellAndDraw();
+        UpdateLayout();
+        await Task.Delay(500);
+        UpdateLayout();
+        SaveVisualPng(Path.Combine(outDir, "44-JanelaUltraCompacta-620x640-Dashboard.png"));
+
         Width = origW;
         Height = origH;
         _lastResponsiveBucket = GetResponsiveBucket(origW);

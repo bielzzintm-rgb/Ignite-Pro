@@ -15,12 +15,12 @@ SetCompressor zlib
 BrandingText "Ignite Pro 9.0 (Windows 64 bits)"
 
 ; Metadados de versão no executável do instalador
-VIProductVersion "9.0.1.0"
+VIProductVersion "9.0.2.0"
 VIAddVersionKey "ProductName" "Ignite Pro 9.0"
 VIAddVersionKey "CompanyName" "Ignite Pro"
 VIAddVersionKey "FileDescription" "Instalador Oficial do Ignite Pro 9.0 (64 bits)"
-VIAddVersionKey "FileVersion" "9.0.1.0"
-VIAddVersionKey "ProductVersion" "9.0.1.0"
+VIAddVersionKey "FileVersion" "9.0.2.0"
+VIAddVersionKey "ProductVersion" "9.0.2.0"
 VIAddVersionKey "LegalCopyright" "Ignite Pro"
 
 ; Identidade visual alinhada ao Ignite Pro (Instalação e Desinstalação)

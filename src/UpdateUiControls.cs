@@ -39,10 +39,10 @@ public partial class MainWindow
         var label = new TextBlock
         {
             Text = hasUpdate
-                ? $"Atualizar • v{_lastUpdateCheck.LatestVersion}"
+                ? (IsUltraCompactViewport ? $"v{_lastUpdateCheck.LatestVersion}" : $"Atualizar • v{_lastUpdateCheck.LatestVersion}")
                 : (_checkingUpdates ? "Verificando…" : "Atualizar"),
             Foreground = hasUpdate ? Brushes.White : _pal.TextPrimary,
-            FontSize = 12,
+            FontSize = IsUltraCompactViewport ? 11.5 : 12,
             FontWeight = hasUpdate ? FontWeights.Bold : FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 0, 0.5)
@@ -53,13 +53,13 @@ public partial class MainWindow
         var box = new Border
         {
             Height = 30,
-            MinWidth = 108,
+            MinWidth = IsUltraCompactViewport ? 88 : 108,
             Background = hasUpdate ? _pal.PrimaryGrad : _pal.SubSurfaceBg,
             BorderBrush = hasUpdate ? Brushes.Transparent : _pal.Border,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(7),
-            Padding = new Thickness(13, 0, 14, 0),
-            Margin = new Thickness(0, 6, 8, 6),
+            Padding = new Thickness(IsUltraCompactViewport ? 9 : 13, 0, IsUltraCompactViewport ? 10 : 14, 0),
+            Margin = new Thickness(0, 6, IsUltraCompactViewport ? 4 : 8, 6),
             VerticalAlignment = VerticalAlignment.Center,
             Cursor = Cursors.Hand,
             ToolTip = hasUpdate

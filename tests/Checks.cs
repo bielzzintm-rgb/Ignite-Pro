@@ -242,10 +242,10 @@ class Checks
             "Modo Live: Broker elevado autoriza apenas ações estritas live_hags e live_net_usb");
 
         // --- Ignite Pro 9.0 Complete Audit & New Features Tests ---
-        Check(Rules.AppVersion == "9.0.1.0" && Rules.DisplayVersion == "9.0",
+        Check(Rules.AppVersion == "9.0.2.0" && Rules.DisplayVersion == "9.0",
             "Versão 9.0: Metadados atualizados para Ignite Pro 9.0 (" + Rules.AppVersion + ")");
-        Check(UpdateService.IsNewerVersion("8.0.2.0", "9.0.1.0") && UpdateService.IsNewerVersion("9.0.0.0", "9.0.1.0") && !UpdateService.IsNewerVersion("9.0.1.0", "9.0.0.0"),
-            "Updater 9.0: Atualiza diretamente da v8.0.2.0 ou v9.0.0.0 para v9.0.1.0 sem downgrade");
+        Check(UpdateService.IsNewerVersion("8.0.2.0", "9.0.2.0") && UpdateService.IsNewerVersion("9.0.1.0", "9.0.2.0") && !UpdateService.IsNewerVersion("9.0.2.0", "9.0.1.0"),
+            "Updater 9.0: Atualiza diretamente da v8.0.2.0 ou v9.0.1.0 para v9.0.2.0 sem downgrade");
         Check(Rules.FormatTaskManagerUptime(new TimeSpan(2, 4, 7, 9)) == "2:04:07:09" &&
               Rules.FormatTaskManagerUptime(new TimeSpan(0, 0, 5, 3)) == "0:00:05:03",
             "Barra Superior v9.0.1: Formatação do Uptime igual ao Gerenciador de Tarefas (d:HH:mm:ss)");
