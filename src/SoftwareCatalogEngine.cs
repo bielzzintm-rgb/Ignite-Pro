@@ -21,6 +21,7 @@ public class CuratedSoftwareItem
     public string[] DetectKeywords { get; set; } = Array.Empty<string>();
     public string GpuVendorHint { get; set; } = ""; // "AMD", "NVIDIA", "Intel", or ""
     public bool RecommendedPostFormat { get; set; }
+    public bool SupportsCustomLocation { get; set; } = true;
     public bool IsDirectVendorInstaller => !string.IsNullOrWhiteSpace(DirectDownloadResolver);
     public bool IsWebPortalOnly => (WingetIds == null || WingetIds.Length == 0) && !IsDirectVendorInstaller && !string.IsNullOrWhiteSpace(OfficialUrl);
 }
@@ -99,7 +100,8 @@ public static class SoftwareCatalogEngine
                 "Microsoft.VCRedist.2010.x86"
             },
             DetectKeywords = new[] { "Microsoft Visual C++ 2015-2022 Redistributable" },
-            RecommendedPostFormat = true
+            RecommendedPostFormat = true,
+            SupportsCustomLocation = false
         },
         new CuratedSoftwareItem
         {
@@ -111,7 +113,8 @@ public static class SoftwareCatalogEngine
             IconKey = "gamepad",
             WingetIds = new[] { "Microsoft.DirectX" },
             DetectKeywords = new[] { "DirectX End-User" },
-            RecommendedPostFormat = true
+            RecommendedPostFormat = true,
+            SupportsCustomLocation = false
         },
         new CuratedSoftwareItem
         {
@@ -123,7 +126,8 @@ public static class SoftwareCatalogEngine
             IconKey = "terminal",
             WingetIds = new[] { "Microsoft.DotNet.DesktopRuntime.8" },
             DetectKeywords = new[] { "Microsoft Windows Desktop Runtime - 8." },
-            RecommendedPostFormat = true
+            RecommendedPostFormat = true,
+            SupportsCustomLocation = false
         },
         new CuratedSoftwareItem
         {
@@ -134,7 +138,8 @@ public static class SoftwareCatalogEngine
             Description = "Motor web leve usado por launchers, apps modernos e widgets (sem instalar o navegador Edge).",
             IconKey = "shield",
             WingetIds = new[] { "Microsoft.EdgeWebView2Runtime" },
-            DetectKeywords = new[] { "Microsoft Edge WebView2 Runtime" }
+            DetectKeywords = new[] { "Microsoft Edge WebView2 Runtime" },
+            SupportsCustomLocation = false
         },
         new CuratedSoftwareItem
         {
@@ -382,11 +387,35 @@ public static class SoftwareCatalogEngine
     public static bool ValidateWingetPackageId(string id) =>
         !string.IsNullOrWhiteSpace(id) && SafeWingetIdRegex.IsMatch(id);
 
-    public static string BuildWingetInstallArgs(string wingetId)
+    public static string BuildWingetInstallArgs(string wingetId, string customLocation = null)
     {
         if (!ValidateWingetPackageId(wingetId))
             throw new InvalidOperationException("Identificador de pacote winget inválido: " + wingetId);
-        return $"install --exact --id \"{wingetId}\" --source winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity";
+
+        string locPart = "";
+        if (!string.IsNullOrWhiteSpace(customLocation))
+        {
+            string cleanLoc = customLocation.Trim().Replace("\"", "").TrimEnd('\\');
+            if (!string.IsNullOrWhiteSpace(cleanLoc) && cleanLoc.Length >= 3 && cleanLoc[1] == ':')
+                locPart = $" --location \"{cleanLoc}\"";
+        }
+
+        return $"install --exact --id \"{wingetId}\" --source winget{locPart} --silent --accept-package-agreements --accept-source-agreements --disable-interactivity";
+    }
+
+    public static string GetDefaultInstallFolder(CuratedSoftwareItem item)
+    {
+        if (item == null) return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "App");
+        if (item.IsDirectVendorInstaller)
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "IgnitePro_Drivers");
+        if (!item.SupportsCustomLocation)
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32");
+
+        string folderName = Regex.Replace(item.Name ?? "App", @"[^A-Za-z0-9\s\-+.]", "").Trim();
+        int paren = folderName.IndexOf('(');
+        if (paren > 2) folderName = folderName.Substring(0, paren).Trim();
+        if (string.IsNullOrWhiteSpace(folderName)) folderName = item.Id;
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), folderName);
     }
 
     public static string FindWingetExecutable()
