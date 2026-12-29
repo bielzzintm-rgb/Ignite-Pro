@@ -9,5 +9,6 @@
     <Compile Include="../src/Journal.cs" Link="Journal.cs" />
     <Compile Include="../src/UpdateService.cs" Link="UpdateService.cs" />
     <Compile Include="../src/StartupModeHelper.cs" Link="StartupModeHelper.cs" />
+    <Compile Include="../src/SoftwareCatalogEngine.cs" Link="SoftwareCatalogEngine.cs" />
   </ItemGroup>
 </Project>
