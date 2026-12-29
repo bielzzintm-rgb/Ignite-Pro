@@ -202,6 +202,24 @@ class Checks
               StartupModeHelper.ToNormalWindowCommand("\"C:\\Program Files\\Steam\\steam.exe\" -silent") == "\"C:\\Program Files\\Steam\\steam.exe\"",
             "Inicialização: Detecta flags silenciosas nativas (-silent) e remove ao alternar para Janela Aberta");
 
+        // --- Software & Runtimes Catalog Tests ---
+        Check(SoftwareCatalogEngine.Catalog.Length >= 25,
+            "Programas & Runtimes: Catálogo completo com 25+ programas, runtimes e drivers GPU");
+        string[] requiredSoftIds = { "gpu_amd_adrenalin", "gpu_nvidia_app", "rt_vcredist_all", "rt_directx", "br_chrome", "br_brave", "ut_winrar", "ut_7zip", "gm_discord" };
+        Check(requiredSoftIds.All(id => SoftwareCatalogEngine.Catalog.Any(x => x.Id == id)),
+            "Programas & Runtimes: Contém AMD Adrenalin, NVIDIA App, Visual C++, DirectX, Chrome, Brave, WinRAR, 7-Zip e Discord");
+        Check(SoftwareCatalogEngine.Catalog.SelectMany(i => i.WingetIds).All(SoftwareCatalogEngine.ValidateWingetPackageId),
+            "Programas & Runtimes: Todos os IDs winget passam na validação estrita anti-injeção");
+        Check(SoftwareCatalogEngine.Catalog.Where(i => !string.IsNullOrEmpty(i.OfficialUrl)).All(i => i.OfficialUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase)),
+            "Programas & Runtimes: Todos os portais de fabricantes usam HTTPS oficial");
+        Check(SoftwareCatalogEngine.DetectGpuVendor("AMD Radeon RX 6650 XT") == "AMD" &&
+              SoftwareCatalogEngine.DetectGpuVendor("NVIDIA GeForce RTX 4070") == "NVIDIA" &&
+              SoftwareCatalogEngine.DetectGpuVendor("Intel Arc A770") == "Intel",
+            "Programas & Runtimes: Detecção automática de fabricante de GPU (AMD / NVIDIA / Intel)");
+        Check(!SoftwareCatalogEngine.ValidateWingetPackageId("Discord.Discord; calc.exe") &&
+              SoftwareCatalogEngine.BuildWingetInstallArgs("Discord.Discord").Contains("--exact --id \"Discord.Discord\" --source winget --silent"),
+            "Programas & Runtimes: Bloqueia injeção de comando e gera argumentos winget oficiais seguros");
+
         Console.WriteLine($"\nTOTAL: {count} testes automatizados aprovados com sucesso!");
     }
 }
