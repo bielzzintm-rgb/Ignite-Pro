@@ -2,7 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 
 public class CuratedSoftwareItem
 {
@@ -13,11 +16,13 @@ public class CuratedSoftwareItem
     public string Description { get; set; } = "";
     public string IconKey { get; set; } = "apps";
     public string[] WingetIds { get; set; } = Array.Empty<string>();
+    public string DirectDownloadResolver { get; set; } = ""; // "amd_adrenalin" | "nvidia_app"
     public string OfficialUrl { get; set; } = "";
     public string[] DetectKeywords { get; set; } = Array.Empty<string>();
     public string GpuVendorHint { get; set; } = ""; // "AMD", "NVIDIA", "Intel", or ""
     public bool RecommendedPostFormat { get; set; }
-    public bool IsWebPortalOnly => (WingetIds == null || WingetIds.Length == 0) && !string.IsNullOrWhiteSpace(OfficialUrl);
+    public bool IsDirectVendorInstaller => !string.IsNullOrWhiteSpace(DirectDownloadResolver);
+    public bool IsWebPortalOnly => (WingetIds == null || WingetIds.Length == 0) && !IsDirectVendorInstaller && !string.IsNullOrWhiteSpace(OfficialUrl);
 }
 
 /// <summary>
@@ -39,8 +44,9 @@ public static class SoftwareCatalogEngine
             Name = "AMD Software: Adrenalin Edition",
             Vendor = "AMD",
             Category = "GPU & Drivers Oficiais",
-            Description = "Driver oficial completo + painel Adrenalin (Radeon Anti-Lag, FSR, curvas de fan e perfis de jogo).",
+            Description = "Baixa e executa o instalador oficial WHQL da AMD direto no app (Radeon Anti-Lag, FSR, curvas de fan e chipset).",
             IconKey = "gpu",
+            DirectDownloadResolver = "amd_adrenalin",
             OfficialUrl = "https://www.amd.com/en/support/download/drivers.html",
             DetectKeywords = new[] { "AMD Software", "Adrenalin" },
             GpuVendorHint = "AMD"
@@ -51,8 +57,9 @@ public static class SoftwareCatalogEngine
             Name = "NVIDIA App & GeForce Game Ready",
             Vendor = "NVIDIA",
             Category = "GPU & Drivers Oficiais",
-            Description = "Central oficial da NVIDIA para baixar drivers Game Ready, DLSS, Reflex, ShadowPlay e otimizações.",
+            Description = "Baixa e executa o instalador oficial da NVIDIA direto no app (Game Ready, DLSS, Reflex e ShadowPlay).",
             IconKey = "gpu",
+            DirectDownloadResolver = "nvidia_app",
             OfficialUrl = "https://www.nvidia.com/pt-br/software/nvidia-app/",
             DetectKeywords = new[] { "NVIDIA App", "NVIDIA GeForce Experience", "NVIDIA Graphics Driver" },
             GpuVendorHint = "NVIDIA"
@@ -426,5 +433,56 @@ public static class SoftwareCatalogEngine
             if (match) found.Add(item.Id);
         }
         return found;
+    }
+
+    private static readonly HashSet<string> TrustedDirectVendorHosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "drivers.amd.com",
+        "us.download.nvidia.com",
+        "download.nvidia.com"
+    };
+
+    public static bool IsTrustedVendorInstallerUrl(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return false;
+        if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri)) return false;
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) return false;
+        if (!TrustedDirectVendorHosts.Contains(uri.Host)) return false;
+        return uri.AbsolutePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Dynamically resolves the latest official direct .exe installer URL from AMD or NVIDIA's official HTTPS page.
+    /// Zero third-party mirrors — strictly allowlisted to drivers.amd.com / us.download.nvidia.com!
+    /// </summary>
+    public static async Task<(string downloadUrl, string referer)> ResolveDirectVendorInstallerUrlAsync(string resolverKey)
+    {
+#if NETFRAMEWORK
+        try { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | (SecurityProtocolType)12288; }
+        catch { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12; }
+#endif
+        using (var client = new HttpClient { Timeout = TimeSpan.FromSeconds(20) })
+        {
+            client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36");
+
+            if (string.Equals(resolverKey, "amd_adrenalin", StringComparison.OrdinalIgnoreCase))
+            {
+                string html = await client.GetStringAsync("https://www.amd.com/en/support/download/drivers.html");
+                var m = Regex.Match(html, @"https://drivers\.amd\.com/drivers/installer/[^""'\s<>]+\.exe", RegexOptions.IgnoreCase);
+                if (m.Success && IsTrustedVendorInstallerUrl(m.Value))
+                    return (m.Value, "https://www.amd.com/");
+            }
+            else if (string.Equals(resolverKey, "nvidia_app", StringComparison.OrdinalIgnoreCase))
+            {
+                string html = await client.GetStringAsync("https://www.nvidia.com/en-us/software/nvidia-app/");
+                var m = Regex.Match(html, @"https://us\.download\.nvidia\.com/nvapp/client/[^""'\s<>]*x64[^""'\s<>]*\.exe", RegexOptions.IgnoreCase);
+                if (!m.Success)
+                    m = Regex.Match(html, @"https://us\.download\.nvidia\.com/nvapp/client/[^""'\s<>]+\.exe", RegexOptions.IgnoreCase);
+                if (m.Success && IsTrustedVendorInstallerUrl(m.Value))
+                    return (m.Value, "https://www.nvidia.com/");
+            }
+        }
+        return (null, null);
     }
 }
