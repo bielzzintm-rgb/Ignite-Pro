@@ -20,10 +20,10 @@ using Forms = System.Windows.Forms;
 using static Engine;
 using static Rules;
 
-[assembly: System.Reflection.AssemblyVersion("7.0.8.0")]
-[assembly: System.Reflection.AssemblyFileVersion("7.0.8.0")]
+[assembly: System.Reflection.AssemblyVersion("8.0.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("8.0.0.0")]
 [assembly: System.Reflection.AssemblyProduct("Ignite Pro")]
-[assembly: System.Reflection.AssemblyTitle("Ignite Pro 7.0 (v7.0.8.0)")]
+[assembly: System.Reflection.AssemblyTitle("Ignite Pro 8.0")]
 
 public enum AppPage
 {
@@ -223,7 +223,7 @@ public partial class MainWindow : Window
     public MainWindow(string captureDir = null)
     {
         _captureDir = captureDir;
-        Title = "Ignite Pro — PC System Optimizer";
+        Title = "Ignite Pro 8.0 — PC System Optimizer";
         Width = 1260;
         Height = 736;
         MinWidth = 1000;
@@ -481,6 +481,7 @@ public partial class MainWindow : Window
         _refreshCallbacks.Clear();
         _pal = ThemePalette.Create(_theme);
         Background = _pal.WindowBg;
+        Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)] = _pal.BuildScrollBarStyle();
 
         _windowFrame = new Border
         {
@@ -514,7 +515,7 @@ public partial class MainWindow : Window
             : (_theme == AppTheme.Gamer ? " (Modo Gamer)" : "");
         _titleBarText = new TextBlock
         {
-            Text = "Ignite Pro — PC System Optimizer" + titleSuffix,
+            Text = "Ignite Pro 8.0 — PC System Optimizer" + titleSuffix,
             Foreground = _pal.TextSecondary,
             FontSize = 12,
             FontWeight = FontWeights.SemiBold,
