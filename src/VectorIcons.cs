@@ -91,6 +91,13 @@ public static class VectorIcons
                 return "M6,11 H10 M8,9 V13 M15,12 H15.01 M18,10 H18.01 " +
                        "M17.32,5 H6.68 A4,4 0 0,0 2.7,8.6 L2,16.6 A2,2 0 0,0 5.4,18.2 L8,16 H16 L18.6,18.2 A2,2 0 0,0 22,16.6 L21.3,8.6 A4,4 0 0,0 17.32,5 Z";
 
+            // Lucide: radio (Modo Live / Stream broadcast signal waves)
+            case "broadcast":
+            case "live":
+                return "M4.9,19.1 C1,15.2 1,8.8 4.9,4.9 M7.8,16.2 C5.5,13.9 5.5,10.1 7.8,7.8 " +
+                       "M16.2,7.8 C18.5,10.1 18.5,13.9 16.2,16.2 M19.1,4.9 C23,8.8 23,15.2 19.1,19.1 " +
+                       "M12,10 A2,2 0 1,0 12,14 A2,2 0 1,0 12,10 Z";
+
             // Lucide: zap
             case "startup":
             case "zap":
