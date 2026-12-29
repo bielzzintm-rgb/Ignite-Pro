@@ -20,10 +20,10 @@ using Forms = System.Windows.Forms;
 using static Engine;
 using static Rules;
 
-[assembly: System.Reflection.AssemblyVersion("8.0.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("8.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion("8.0.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("8.0.1.0")]
 [assembly: System.Reflection.AssemblyProduct("Ignite Pro")]
-[assembly: System.Reflection.AssemblyTitle("Ignite Pro 8.0")]
+[assembly: System.Reflection.AssemblyTitle("Ignite Pro 8.0 (v8.0.1.0)")]
 
 public enum AppPage
 {
@@ -63,7 +63,7 @@ public partial class MainWindow : Window
         }),
         ("SISTEMA & APPS", new[]
         {
-            (AppPage.Drivers, "driver", "Drivers (WHQL)"),
+            (AppPage.Drivers, "driver", "Drivers e App"),
             (AppPage.Debloat, "debloat", "Debloat"),
             (AppPage.UninstallApps, "apps", "Desinstalar Apps"),
             (AppPage.Processes, "processes", "Processos"),
