@@ -20,28 +20,29 @@ using Forms = System.Windows.Forms;
 using static Engine;
 using static Rules;
 
-[assembly: System.Reflection.AssemblyVersion("7.0.7.0")]
-[assembly: System.Reflection.AssemblyFileVersion("7.0.7.0")]
+[assembly: System.Reflection.AssemblyVersion("7.0.8.0")]
+[assembly: System.Reflection.AssemblyFileVersion("7.0.8.0")]
 [assembly: System.Reflection.AssemblyProduct("Ignite Pro")]
-[assembly: System.Reflection.AssemblyTitle("Ignite Pro 7.0 (v7.0.7.0)")]
+[assembly: System.Reflection.AssemblyTitle("Ignite Pro 7.0 (v7.0.8.0)")]
 
 public enum AppPage
 {
     Dashboard = 0,
     GamingMode = 1,
-    EnergyCpu = 2,
-    MemoryCleaner = 3,
-    DiskOptimizer = 4,
-    Drivers = 5,
-    Debloat = 6,
-    UninstallApps = 7,
-    Processes = 8,
-    Services = 9,
-    Startup = 10,
-    WindowsRepair = 11,
-    ScriptRunner = 12,
-    History = 13,
-    Settings = 14
+    LiveStream = 2,
+    EnergyCpu = 3,
+    MemoryCleaner = 4,
+    DiskOptimizer = 5,
+    Drivers = 6,
+    Debloat = 7,
+    UninstallApps = 8,
+    Processes = 9,
+    Services = 10,
+    Startup = 11,
+    WindowsRepair = 12,
+    ScriptRunner = 13,
+    History = 14,
+    Settings = 15
 }
 
 public partial class MainWindow : Window
@@ -51,7 +52,8 @@ public partial class MainWindow : Window
         ("MONITORAMENTO", new[]
         {
             (AppPage.Dashboard, "dashboard", "Dashboard"),
-            (AppPage.GamingMode, "gamepad", "Gaming Mode")
+            (AppPage.GamingMode, "gamepad", "Gaming Mode"),
+            (AppPage.LiveStream, "broadcast", "Modo Live / Stream")
         }),
         ("OTIMIZAÇÃO", new[]
         {
@@ -281,8 +283,16 @@ public partial class MainWindow : Window
 
         BuildShellAndDraw();
 
+        int livePollTick = 0;
         _timer.Interval = TimeSpan.FromSeconds(2);
-        _timer.Tick += async (s, e) => await SampleTelemetryAsync();
+        _timer.Tick += async (s, e) =>
+        {
+            await SampleTelemetryAsync();
+            if (LiveStreamEngine.LiveModeActive && _liveTameAuxiliaries && (++livePollTick % 5 == 0))
+            {
+                try { LiveStreamEngine.ApplyLiveCoreIsolation(true); } catch { }
+            }
+        };
         _timer.Start();
 
         Loaded += async (s, e) =>
@@ -688,6 +698,7 @@ public partial class MainWindow : Window
         {
             case AppPage.Dashboard: BuildDashboardPage(); break;
             case AppPage.GamingMode: BuildGamingModePage(); break;
+            case AppPage.LiveStream: BuildLiveStreamPage(); break;
             case AppPage.EnergyCpu: BuildEnergyCpuPage(); break;
             case AppPage.MemoryCleaner: BuildMemoryCleanerPage(); break;
             case AppPage.DiskOptimizer: BuildDiskOptimizerPage(); break;
@@ -739,7 +750,7 @@ public partial class MainWindow : Window
 
     private Button MakeNavItem(string iconKey, string label, bool active, Action onClick)
     {
-        var host = new Grid { Height = 30 };
+        var host = new Grid { Height = 28 };
         if (active)
         {
             host.Children.Add(new Border
@@ -1303,7 +1314,9 @@ public partial class MainWindow : Window
             ("24-Drivers-Escuro.png", AppTheme.Dark, AppPage.Drivers),
             ("25-Drivers-Gamer.png", AppTheme.Gamer, AppPage.Drivers),
             ("29-Debloat-Aba-Escuro.png", AppTheme.Dark, AppPage.Debloat),
-            ("30-Debloat-Aba-Gamer.png", AppTheme.Gamer, AppPage.Debloat)
+            ("30-Debloat-Aba-Gamer.png", AppTheme.Gamer, AppPage.Debloat),
+            ("36-ModoLive-Stream-Escuro.png", AppTheme.Dark, AppPage.LiveStream),
+            ("37-ModoLive-Stream-Gamer.png", AppTheme.Gamer, AppPage.LiveStream)
         };
 
         foreach (var sh in shots)
