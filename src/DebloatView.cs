@@ -19,17 +19,34 @@ public partial class MainWindow
     private string _debloatActiveCat = "Todos";
     private HashSet<string> _cachedDebloatInstalledApps;
 
+    private static bool IsDebloatTweakAlreadyApplied(DebloatTweakSpec item)
+    {
+        if (item == null) return false;
+        string st = DebloatEngine.ReadTweakState(item.Id);
+        if (st == "1") return true;
+        if (item.Id == "debloat_svchost_split" && long.TryParse(st, out long kb) && kb >= 16777216) return true;
+        return false;
+    }
+
     private void EnsureDebloatDefaults()
     {
-        if (_debloatSelectionInitialized) return;
-        _debloatSelectionInitialized = true;
-        foreach (var t in DebloatEngine.SystemTweaks)
-            _debloatTweakSelection[t.Id] = t.DefaultSelected;
-        foreach (var a in Apps)
-            _debloatAppSelection[a.Key] = BasicDefaultAppIds.Contains(a.Key) ||
-                (!a.Key.Equals("Microsoft.MicrosoftStickyNotes", StringComparison.OrdinalIgnoreCase) &&
-                 !a.Key.Equals("Microsoft.GamingApp", StringComparison.OrdinalIgnoreCase) &&
-                 !a.Key.Equals("Microsoft.XboxApp", StringComparison.OrdinalIgnoreCase));
+        if (!_debloatSelectionInitialized)
+        {
+            _debloatSelectionInitialized = true;
+            foreach (var t in DebloatEngine.SystemTweaks)
+                _debloatTweakSelection[t.Id] = t.DefaultSelected && !IsDebloatTweakAlreadyApplied(t);
+            foreach (var a in Apps)
+                _debloatAppSelection[a.Key] = BasicDefaultAppIds.Contains(a.Key) ||
+                    (!a.Key.Equals("Microsoft.MicrosoftStickyNotes", StringComparison.OrdinalIgnoreCase) &&
+                     !a.Key.Equals("Microsoft.GamingApp", StringComparison.OrdinalIgnoreCase) &&
+                     !a.Key.Equals("Microsoft.XboxApp", StringComparison.OrdinalIgnoreCase));
+        }
+        else
+        {
+            // Never keep already-applied tweaks selected
+            foreach (var t in DebloatEngine.SystemTweaks)
+                if (IsDebloatTweakAlreadyApplied(t)) _debloatTweakSelection[t.Id] = false;
+        }
     }
 
     private async void BuildDebloatPage()
@@ -37,33 +54,44 @@ public partial class MainWindow
         int gen = _generation;
         EnsureDebloatDefaults();
 
+        int selectedTweaksCount = DebloatEngine.SystemTweaks.Count(t => !IsDebloatTweakAlreadyApplied(t) && _debloatTweakSelection.TryGetValue(t.Id, out bool on) && on);
+        int pendingTweaksTotal = DebloatEngine.SystemTweaks.Count(t => !IsDebloatTweakAlreadyApplied(t));
+        int installedBloatSelected = _cachedDebloatInstalledApps == null
+            ? 0
+            : Apps.Keys.Count(k => _cachedDebloatInstalledApps.Contains(k) && _debloatAppSelection.TryGetValue(k, out bool on) && on);
+        int installedBloatTotal = _cachedDebloatInstalledApps == null
+            ? 0
+            : Apps.Keys.Count(k => _cachedDebloatInstalledApps.Contains(k));
+        int totalSelected = selectedTweaksCount + installedBloatSelected;
+        bool everythingDone = pendingTweaksTotal == 0 && _cachedDebloatInstalledApps != null && installedBloatTotal == 0;
+
         Action runDebloatNow = () => LaunchUnifiedDebloat(autoApproveStart: false);
+
+        UIElement hdrAction = everythingDone
+            ? (UIElement)MakeBadge("✓ Tudo Já Aplicado", accentStyle: true)
+            : MakePrimaryButton("debloat", totalSelected > 0 ? $"Deblotar Agora ({totalSelected})" : "Deblotar Agora", runDebloatNow, capsule: true, height: 38, fontSize: 13);
 
         _body.Children.Add(MakePageHeader(
             "Ignite Pro / Sistema & Apps / Debloat",
             "Debloat",
             "Remove OneDrive, Copilot/IA, LinkedIn, Adobe Express/Experience, Teams, Widgets, apps recomendados, telemetria e serviços ociosos em um único lote (apenas 1 UAC).",
-            MakePrimaryButton("debloat", "Deblotar Agora", runDebloatNow, capsule: true, height: 38, fontSize: 13)));
+            hdrAction));
 
-        // Hero Action Card: 1-Click "Deblotar Agora" + Restore Point + History
+        // Hero Action Card: 1-Click "Deblotar Agora" + Restore Point (strictly pending items only!)
         var heroGrid = new Grid();
         heroGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         heroGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        int selectedTweaksCount = DebloatEngine.SystemTweaks.Count(t => _debloatTweakSelection.TryGetValue(t.Id, out bool on) && on);
-        int installedBloatCount = _cachedDebloatInstalledApps == null
-            ? 0
-            : Apps.Keys.Count(k => _cachedDebloatInstalledApps.Contains(k) && _debloatAppSelection.TryGetValue(k, out bool on) && on);
-        int totalSelected = selectedTweaksCount + installedBloatCount;
-
         var heroLeft = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         var hTitle = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        hTitle.Children.Add(VectorIcons.Create("debloat", _pal.Accent, 18));
+        hTitle.Children.Add(VectorIcons.Create(everythingDone ? "check" : "debloat", everythingDone ? ThemePalette.B("#22C55E") : _pal.Accent, 18));
         hTitle.Children.Add(new TextBlock
         {
-            Text = $"Pacote de Limpeza Pronto — {totalSelected} item(ns) selecionado(s)",
+            Text = everythingDone
+                ? "Sistema 100% Limpo — Todas as otimizações de Debloat já foram aplicadas!"
+                : $"Pacote de Limpeza Pendente — {totalSelected} item(ns) selecionado(s)",
             Foreground = _pal.TextPrimary,
-            FontSize = 15,
+            FontSize = 14.5,
             FontWeight = FontWeights.Bold,
             Margin = new Thickness(8, 0, 10, 0),
             VerticalAlignment = VerticalAlignment.Center
@@ -73,7 +101,7 @@ public partial class MainWindow
 
         heroLeft.Children.Add(new TextBlock
         {
-            Text = "Você revisa e aprova tudo dentro do Ignite Pro (zero janelas repetidas de UAC). Ao final, tudo é aplicado em 1 único lote elevado — Store, Defender, Update e WebView2 permanecem protegidos.",
+            Text = "Itens já aplicados ficam bloqueados com o selo ✓ Já Aplicado para nunca refazer nada. Apenas itens pendentes entram no lote único (1 UAC).",
             Foreground = _pal.TextMuted,
             FontSize = 11.5,
             TextWrapping = TextWrapping.Wrap,
@@ -96,9 +124,18 @@ public partial class MainWindow
             }
         }, 32, 11.5, iconKey: "backup", variant: "accent"));
 
-        var debloatOneClick = MakePrimaryButton("play", "Deblotar Agora", runDebloatNow, capsule: true, height: 34, fontSize: 12.5);
-        debloatOneClick.Margin = new Thickness(8, 0, 0, 0);
-        heroBtns.Children.Add(debloatOneClick);
+        if (!everythingDone && totalSelected > 0)
+        {
+            var debloatOneClick = MakePrimaryButton("play", $"Deblotar Agora ({totalSelected})", runDebloatNow, capsule: true, height: 34, fontSize: 12.5);
+            debloatOneClick.Margin = new Thickness(8, 0, 0, 0);
+            heroBtns.Children.Add(debloatOneClick);
+        }
+        else if (everythingDone)
+        {
+            var donePill = MakeBadge("✓ Tudo Aplicado", accentStyle: true);
+            donePill.Margin = new Thickness(8, 0, 0, 0);
+            heroBtns.Children.Add(donePill);
+        }
 
         Grid.SetColumn(heroBtns, 1);
         heroGrid.Children.Add(heroBtns);
@@ -179,15 +216,41 @@ public partial class MainWindow
                     if (!first) gSp.Children.Add(new Border { Height = 1, Background = _pal.Divider });
                     first = false;
                     var item = tweak;
-                    bool isSel = _debloatTweakSelection.TryGetValue(item.Id, out bool v) && v;
-                    bool alreadyApplied = DebloatEngine.ReadTweakState(item.Id) == "1" ||
-                        (item.Id == "debloat_svchost_split" && long.TryParse(DebloatEngine.ReadTweakState(item.Id), out long kb) && kb >= 16777216);
+                    bool alreadyApplied = IsDebloatTweakAlreadyApplied(item);
+                    bool isSel = !alreadyApplied && _debloatTweakSelection.TryGetValue(item.Id, out bool v) && v;
 
                     var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                    var srcBadge = MakeBadge(alreadyApplied ? "Já Aplicado" : item.SourceTag, accentStyle: alreadyApplied);
-                    srcBadge.Margin = new Thickness(0, 0, 8, 0);
-                    right.Children.Add(srcBadge);
-                    right.Children.Add(Gauges.CreateToggleSwitch(_pal, isSel, on => _debloatTweakSelection[item.Id] = on, item.Name));
+                    if (alreadyApplied)
+                    {
+                        // STRICT UX RULE: Already applied -> ONLY green "✓ Já Aplicado" pill, NO toggle to re-apply!
+                        var okSp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                        okSp.Children.Add(VectorIcons.Create("check", ThemePalette.B("#22C55E"), 12));
+                        okSp.Children.Add(new TextBlock
+                        {
+                            Text = "Já Aplicado",
+                            Foreground = ThemePalette.B(_theme == AppTheme.Light ? "#15803D" : "#86EFAC"),
+                            FontSize = 11,
+                            FontWeight = FontWeights.SemiBold,
+                            Margin = new Thickness(5, 0, 0, 0)
+                        });
+                        var okPill = new Border
+                        {
+                            Background = ThemePalette.B(_theme == AppTheme.Light ? "#F0FDF4" : "#1C22C55E"),
+                            BorderBrush = ThemePalette.B(_theme == AppTheme.Light ? "#BBF7D0" : "#5522C55E"),
+                            BorderThickness = new Thickness(1),
+                            CornerRadius = new CornerRadius(10),
+                            Padding = new Thickness(10, 3, 11, 3),
+                            Child = okSp
+                        };
+                        right.Children.Add(okPill);
+                    }
+                    else
+                    {
+                        var srcBadge = MakeBadge(item.SourceTag);
+                        srcBadge.Margin = new Thickness(0, 0, 8, 0);
+                        right.Children.Add(srcBadge);
+                        right.Children.Add(Gauges.CreateToggleSwitch(_pal, isSel, on => { _debloatTweakSelection[item.Id] = on; BuildShellAndDraw(); }, item.Name));
+                    }
 
                     gSp.Children.Add(MakeSettingRow(item.IconKey, item.Name, item.Description, right, titleWidth: 270));
                 }
@@ -263,9 +326,10 @@ public partial class MainWindow
         string batchId = "debloat-" + DateTime.UtcNow.ToString("HHmmss");
         int seq = 0;
 
-        // 1. Selected System / Service / Registry / Telemetry Tweaks
+        // 1. Selected Pending System / Service / Registry / Telemetry Tweaks (never re-apply already-applied!)
         foreach (var tweak in DebloatEngine.SystemTweaks)
         {
+            if (IsDebloatTweakAlreadyApplied(tweak)) continue;
             if (!_debloatTweakSelection.TryGetValue(tweak.Id, out bool sel) || !sel) continue;
             var item = tweak;
             int mySeq = ++seq;
