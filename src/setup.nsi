@@ -15,12 +15,12 @@ SetCompressor /SOLID lzma
 BrandingText "Ignite Pro 8.0 (Windows 64 bits)"
 
 ; Metadados de versão no executável do instalador
-VIProductVersion "8.0.0.0"
+VIProductVersion "8.0.1.0"
 VIAddVersionKey "ProductName" "Ignite Pro 8.0"
 VIAddVersionKey "CompanyName" "Ignite Pro"
 VIAddVersionKey "FileDescription" "Instalador Oficial do Ignite Pro 8.0 (64 bits)"
-VIAddVersionKey "FileVersion" "8.0.0.0"
-VIAddVersionKey "ProductVersion" "8.0.0.0"
+VIAddVersionKey "FileVersion" "8.0.1.0"
+VIAddVersionKey "ProductVersion" "8.0.1.0"
 VIAddVersionKey "LegalCopyright" "Ignite Pro"
 
 ; Identidade visual alinhada ao Ignite Pro (Instalação e Desinstalação)
@@ -124,7 +124,7 @@ Section "Ignite Pro 8.0 (Aplicativo principal)" SecCore
   WriteUninstaller "$INSTDIR\Desinstalar.exe"
 
   WriteRegStr HKLM "${UNKEY}" "DisplayName" "Ignite Pro 8.0"
-  WriteRegStr HKLM "${UNKEY}" "DisplayVersion" "8.0.0.0"
+  WriteRegStr HKLM "${UNKEY}" "DisplayVersion" "8.0.1.0"
   WriteRegStr HKLM "${UNKEY}" "Publisher" "Ignite Pro"
   WriteRegStr HKLM "${UNKEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKLM "${UNKEY}" "DisplayIcon" "$INSTDIR\IgnitePro.exe"
