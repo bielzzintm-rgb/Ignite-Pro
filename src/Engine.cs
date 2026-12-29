@@ -40,6 +40,7 @@ public static class Engine
     public static List<JournalEntry> Log => Journal?.Entries ?? new List<JournalEntry>();
 
     public const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    public const string DisabledRunKey = @"Software\IgnitePro\DisabledStartup";
     public const string TipsKey = @"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager";
     public const string GameBarKey = @"Software\Microsoft\GameBar";
     public static string StartCmd => "\"" + Self + "\" --tray";
@@ -617,9 +618,63 @@ public static class Engine
         Journal.Complete(e, after, "Restaurado");
     }
 
+    public static StepOutcome SetStartupItemEnabled(string name, string command, bool enable)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            throw new InvalidOperationException("Nome de inicialização inválido.");
+
+        if (enable)
+        {
+            string cmdToRestore = command;
+            if (string.IsNullOrWhiteSpace(cmdToRestore))
+            {
+                using (var dk = Registry.CurrentUser.OpenSubKey(DisabledRunKey))
+                    cmdToRestore = dk?.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+            }
+            if (string.IsNullOrWhiteSpace(cmdToRestore))
+                throw new InvalidOperationException("Comando salvo não encontrado para reativar '" + name + "'.");
+
+            var res = Change("startup_hkcu:" + name, cmdToRestore, "Reativar inicialização • " + name);
+            using (var dk = Registry.CurrentUser.CreateSubKey(DisabledRunKey))
+                dk.DeleteValue(name, false);
+            return res;
+        }
+        else
+        {
+            string currentCmd = command;
+            if (string.IsNullOrWhiteSpace(currentCmd))
+            {
+                using (var rk = Registry.CurrentUser.OpenSubKey(RunKey))
+                    currentCmd = rk?.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+            }
+            if (!string.IsNullOrWhiteSpace(currentCmd))
+            {
+                using (var dk = Registry.CurrentUser.CreateSubKey(DisabledRunKey))
+                    dk.SetValue(name, currentCmd, RegistryValueKind.String);
+            }
+            return Change("startup_hkcu:" + name, "-", "Desativar inicialização • " + name);
+        }
+    }
+
+    public static void UpdateDisabledStartupCommand(string name, string newCommand)
+    {
+        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(newCommand)) return;
+        using (var dk = Registry.CurrentUser.CreateSubKey(DisabledRunKey))
+            dk.SetValue(name, newCommand, RegistryValueKind.String);
+    }
+
+    public static void ForgetDisabledStartupItem(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return;
+        using (var dk = Registry.CurrentUser.CreateSubKey(DisabledRunKey))
+            dk.DeleteValue(name, false);
+    }
+
     public static List<StartupEntryItem> GetStartupEntries()
     {
         var items = new List<StartupEntryItem>();
+        var activeHkcuNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
         foreach (var pair in new[] { (Registry.CurrentUser, "Minha conta (HKCU)", true), (Registry.LocalMachine, "Computador (HKLM)", false) })
         {
             try
@@ -629,6 +684,7 @@ public static class Engine
                     if (key == null) continue;
                     foreach (var name in key.GetValueNames())
                     {
+                        if (pair.Item3) activeHkcuNames.Add(name);
                         var kind = key.GetValueKind(name);
                         var raw = Convert.ToString(key.GetValue(name, "", RegistryValueOptions.DoNotExpandEnvironmentNames)) ?? "";
                         bool isProtected = !pair.Item3 ||
@@ -658,6 +714,39 @@ public static class Engine
             }
             catch { }
         }
+
+        // Also include user-disabled HKCU startup apps so turning them OFF never makes them vanish!
+        try
+        {
+            using (var dk = Registry.CurrentUser.OpenSubKey(DisabledRunKey))
+            {
+                if (dk != null)
+                {
+                    foreach (var name in dk.GetValueNames())
+                    {
+                        if (activeHkcuNames.Contains(name)) continue;
+                        var raw = Convert.ToString(dk.GetValue(name, "", RegistryValueOptions.DoNotExpandEnvironmentNames)) ?? "";
+                        if (string.IsNullOrWhiteSpace(raw)) continue;
+                        bool bgMode = StartupModeHelper.IsBackgroundMode(raw);
+                        items.Add(new StartupEntryItem
+                        {
+                            Name = name,
+                            Command = raw,
+                            ExecutablePath = StartupModeHelper.ExtractExecutablePath(raw),
+                            Scope = "Minha conta (HKCU)",
+                            ValueKind = RegistryValueKind.String,
+                            IsEnabled = false,
+                            StartsInBackground = bgMode,
+                            IsProtected = false,
+                            CanToggle = true,
+                            ImpactHint = "Desativado (não inicia com o Windows — ligue o botão para reativar)"
+                        });
+                    }
+                }
+            }
+        }
+        catch { }
+
         return items;
     }
 
