@@ -480,19 +480,22 @@ public partial class MainWindow
         heroCard.Margin = new Thickness(0, 0, 0, 10);
         _body.Children.Add(heroCard);
 
-        var hkcuItems = entries.Where(e => e.Scope.Contains("HKCU") && !e.Name.Equals("IgnitePro", StringComparison.OrdinalIgnoreCase)).ToList();
+        var hkcuItems = entries.Where(e => e.Scope.Contains("HKCU") && !e.Name.Equals("IgnitePro", StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(e => e.IsEnabled).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ToList();
         var hklmItems = entries.Where(e => e.Scope.Contains("HKLM")).ToList();
-        int bgCount = hkcuItems.Count(e => e.StartsInBackground);
-        int visCount = hkcuItems.Count(e => !e.StartsInBackground);
+        int bgCount = hkcuItems.Count(e => e.IsEnabled && e.StartsInBackground);
+        int visCount = hkcuItems.Count(e => e.IsEnabled && !e.StartsInBackground);
+        int offCount = hkcuItems.Count(e => !e.IsEnabled);
 
-        // Mode Sub-Tabs: Todos | Segundo Plano | Janela Aberta | Sistema (HKLM)
+        // Mode Sub-Tabs: Todos | Segundo Plano | Janela Aberta | Desativados | Sistema (HKLM)
         var tabBar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
         var tabs = new[]
         {
             Tuple.Create("Todos", $"Todos ({hkcuItems.Count + hklmItems.Count})"),
             Tuple.Create("Segundo Plano", $"Segundo Plano ({bgCount})"),
             Tuple.Create("Janela Aberta", $"Janela Aberta ({visCount})"),
-            Tuple.Create("Sistema", $"Sistema / Protegidos ({hklmItems.Count})")
+            Tuple.Create("Desativados", $"Desativados ({offCount})"),
+            Tuple.Create("Sistema", $"Sistema ({hklmItems.Count})")
         };
         foreach (var t in tabs)
         {
@@ -506,13 +509,14 @@ public partial class MainWindow
         }
         _body.Children.Add(tabBar);
 
-        // User Startup Entries (HKCU) with Real App Logo + 1-Click Segundo Plano / Janela Aberta Switcher
+        // User Startup Entries (HKCU) — Disabled items stay visible so you can re-enable in 1 click!
         if (_startupTab != "Sistema")
         {
             var filteredUser = hkcuItems.Where(e =>
                 _startupTab == "Todos" ||
-                (_startupTab == "Segundo Plano" && e.StartsInBackground) ||
-                (_startupTab == "Janela Aberta" && !e.StartsInBackground)).ToList();
+                (_startupTab == "Segundo Plano" && e.IsEnabled && e.StartsInBackground) ||
+                (_startupTab == "Janela Aberta" && e.IsEnabled && !e.StartsInBackground) ||
+                (_startupTab == "Desativados" && !e.IsEnabled)).ToList();
 
             var userSp = new StackPanel();
             var uHead = new Grid { Margin = new Thickness(0, 0, 0, 8) };
@@ -522,9 +526,11 @@ public partial class MainWindow
                 ? $"Apps em Segundo Plano — Pré-abertos sem tela ({filteredUser.Count})"
                 : _startupTab == "Janela Aberta"
                     ? $"Apps com Janela Aberta na 1ª tela ({filteredUser.Count})"
-                    : $"Seus Aplicativos na Inicialização — HKCU ({filteredUser.Count})";
+                    : _startupTab == "Desativados"
+                        ? $"Apps Desativados na Inicialização ({filteredUser.Count})"
+                        : $"Seus Aplicativos na Inicialização — HKCU ({filteredUser.Count})";
             uHead.Children.Add(new TextBlock { Text = sectionTitle, Foreground = _pal.TextPrimary, FontSize = 13.5, FontWeight = FontWeights.Bold });
-            var uBadge = MakeBadge("Alteração instantânea • 100% reversível");
+            var uBadge = MakeBadge("Desmarcar não apaga • Reative em 1 clique");
             Grid.SetColumn(uBadge, 1);
             uHead.Children.Add(uBadge);
             userSp.Children.Add(uHead);
@@ -532,10 +538,12 @@ public partial class MainWindow
             if (filteredUser.Count == 0)
             {
                 string emptyMsg = _startupTab == "Segundo Plano"
-                    ? "Nenhum app está marcado para abrir em Segundo Plano ainda. Clique em \"Segundo Plano\" em qualquer app da aba Todos ou use \"+ Adicionar App\"."
+                    ? "Nenhum app ativo está marcado para abrir em Segundo Plano ainda."
                     : _startupTab == "Janela Aberta"
-                        ? "Nenhum app está marcado para abrir com Janela Aberta."
-                        : "Nenhum aplicativo de usuário configurado na inicialização ainda. Clique em \"+ Adicionar App\" acima.";
+                        ? "Nenhum app ativo está marcado para abrir com Janela Aberta."
+                        : _startupTab == "Desativados"
+                            ? "Nenhum aplicativo desativado. Quando você desmarcar algum app, ele ficará salvo aqui para reativar quando quiser."
+                            : "Nenhum aplicativo de usuário configurado na inicialização ainda. Clique em \"+ Adicionar App\" acima.";
                 userSp.Children.Add(new TextBlock { Text = emptyMsg, Foreground = _pal.TextMuted, FontSize = 12, Margin = new Thickness(0, 4, 0, 4), TextWrapping = TextWrapping.Wrap });
             }
             else
@@ -547,7 +555,7 @@ public partial class MainWindow
                     first = false;
                     var item = e;
 
-                    var row = new Grid();
+                    var row = new Grid { Opacity = item.IsEnabled ? 1.0 : 0.72 };
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(30) });
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -561,39 +569,64 @@ public partial class MainWindow
 
                     // Title + Mode Description
                     var mid = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
-                    mid.Children.Add(new TextBlock { Text = item.Name, Foreground = _pal.TextPrimary, FontSize = 12.5, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+                    var nameRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                    nameRow.Children.Add(new TextBlock { Text = item.Name, Foreground = _pal.TextPrimary, FontSize = 12.5, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+                    if (!item.IsEnabled)
+                    {
+                        var offBdg = MakeBadge("Desativado");
+                        offBdg.Margin = new Thickness(8, 0, 0, 0);
+                        nameRow.Children.Add(offBdg);
+                    }
+                    mid.Children.Add(nameRow);
                     mid.Children.Add(new TextBlock { Text = item.ImpactHint, Foreground = _pal.TextMuted, FontSize = 10.5, TextTrimming = TextTrimming.CharacterEllipsis });
                     Grid.SetColumn(mid, 1);
                     row.Children.Add(mid);
 
-                    // 1-Click Mode Switcher (Segundo Plano | Janela Aberta) + Remove Toggle
+                    // 1-Click Mode Switcher (Segundo Plano | Janela Aberta) + Persistent On/Off Toggle
                     var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                    UIElement bgBtn = item.StartsInBackground
-                        ? MakePrimaryButton(null, "Segundo Plano", () => { }, capsule: true, height: 25, fontSize: 10.5)
-                        : MakeSecondaryButton("Segundo Plano", () =>
-                        {
-                            string newCmd = StartupModeHelper.ToBackgroundCommand(item.Command, Engine.Self);
-                            RunSingleTask($"Segundo Plano • {item.Name}",
-                                () => Engine.Change("startup_hkcu:" + item.Name, newCmd, $"Inicialização • {item.Name} (Segundo Plano)"));
-                        }, 25, 10.5);
-
-                    UIElement visBtn = !item.StartsInBackground
-                        ? MakePrimaryButton(null, "Janela Aberta", () => { }, capsule: true, height: 25, fontSize: 10.5)
-                        : MakeSecondaryButton("Janela Aberta", () =>
-                        {
-                            string newCmd = StartupModeHelper.ToNormalWindowCommand(item.Command);
-                            RunSingleTask($"Janela Aberta • {item.Name}",
-                                () => Engine.Change("startup_hkcu:" + item.Name, newCmd, $"Inicialização • {item.Name} (Janela Aberta)"));
-                        }, 25, 10.5);
-                    if (visBtn is FrameworkElement feVis) feVis.Margin = new Thickness(5, 0, 10, 0);
-
-                    right.Children.Add(bgBtn);
-                    right.Children.Add(visBtn);
-                    right.Children.Add(Gauges.CreateToggleSwitch(_pal, true, on =>
+                    if (item.IsEnabled)
                     {
-                        if (!on && AskConfirm($"Remover '{item.Name}' da inicialização desta conta?\nO valor original será salvo no Histórico para restauração."))
-                            RunSingleTask("Desativar inicialização • " + item.Name, () => Engine.Change("startup_hkcu:" + item.Name, "-", "Inicialização • " + item.Name));
-                        else BuildShellAndDraw();
+                        UIElement bgBtn = item.StartsInBackground
+                            ? MakePrimaryButton(null, "Segundo Plano", () => { }, capsule: true, height: 25, fontSize: 10.5)
+                            : MakeSecondaryButton("Segundo Plano", () =>
+                            {
+                                string newCmd = StartupModeHelper.ToBackgroundCommand(item.Command, Engine.Self);
+                                RunSingleTask($"Segundo Plano • {item.Name}",
+                                    () => Engine.Change("startup_hkcu:" + item.Name, newCmd, $"Inicialização • {item.Name} (Segundo Plano)"));
+                            }, 25, 10.5);
+
+                        UIElement visBtn = !item.StartsInBackground
+                            ? MakePrimaryButton(null, "Janela Aberta", () => { }, capsule: true, height: 25, fontSize: 10.5)
+                            : MakeSecondaryButton("Janela Aberta", () =>
+                            {
+                                string newCmd = StartupModeHelper.ToNormalWindowCommand(item.Command);
+                                RunSingleTask($"Janela Aberta • {item.Name}",
+                                    () => Engine.Change("startup_hkcu:" + item.Name, newCmd, $"Inicialização • {item.Name} (Janela Aberta)"));
+                            }, 25, 10.5);
+                        if (visBtn is FrameworkElement feVis) feVis.Margin = new Thickness(5, 0, 10, 0);
+
+                        right.Children.Add(bgBtn);
+                        right.Children.Add(visBtn);
+                    }
+                    else
+                    {
+                        // Small forget button only if user really wants to clear a disabled item from list
+                        var delBtn = MakeSecondaryButton("Remover da Lista", () =>
+                        {
+                            if (AskConfirm($"Remover '{item.Name}' definitivamente da lista de desativados?", "Ignite Pro • Inicialização", "Remover", danger: true))
+                            {
+                                Engine.ForgetDisabledStartupItem(item.Name);
+                                BuildShellAndDraw();
+                            }
+                        }, 25, 10.5, iconKey: "trash");
+                        delBtn.Margin = new Thickness(0, 0, 10, 0);
+                        right.Children.Add(delBtn);
+                    }
+
+                    right.Children.Add(Gauges.CreateToggleSwitch(_pal, item.IsEnabled, on =>
+                    {
+                        RunSingleTask((on ? "Reativar" : "Desativar") + " inicialização • " + item.Name,
+                            () => Engine.SetStartupItemEnabled(item.Name, item.Command, on));
                     }, item.Name));
                     Grid.SetColumn(right, 2);
                     row.Children.Add(right);
