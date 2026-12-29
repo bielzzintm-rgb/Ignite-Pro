@@ -255,7 +255,7 @@ public partial class MainWindow
         _body.Children.Add(MakePageHeader(
             "Ignite Pro / Sistema & Apps / Serviços",
             "Serviços do Windows (SCM)",
-            "Inspeção nativa e desativação segura de serviços inúteis (SysMain, Telefonia, Fax, Telemetria, Mapas) — preservando 100% Riot Vanguard (vgc/vgk), Rede e Áudio.",
+            "Desativação segura de 30+ serviços inúteis em segundo plano (SysMain, DPS, PcaSvc, IA/Copilot, Telemetria, Telefonia, Fax, Mapas) — preservando 100% Riot Vanguard (vgc/vgk), Rede e Áudio.",
             hdrBtns));
 
         var filterRow = MakeResponsiveSplitGrid(35, 65);

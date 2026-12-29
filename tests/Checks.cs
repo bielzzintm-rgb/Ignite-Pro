@@ -241,13 +241,17 @@ class Checks
         Check(AllowedElevationActions.Contains("live_hags") && AllowedElevationActions.Contains("live_net_usb"),
             "Modo Live: Broker elevado autoriza apenas ações estritas live_hags e live_net_usb");
 
-        // --- Ignite Pro 9.1 Complete Audit & Pro Features Tests ---
-        Check(Rules.AppVersion == "9.1.0.0" && Rules.DisplayVersion == "9.1",
-            "Versão 9.1: Metadados atualizados para Ignite Pro 9.1 (" + Rules.AppVersion + ")");
-        Check(UpdateService.IsNewerVersion("8.0.2.0", "9.1.0.0") && UpdateService.IsNewerVersion("9.0.2.0", "9.1.0.0") && !UpdateService.IsNewerVersion("9.1.0.0", "9.0.2.0"),
-            "Updater 9.1: Atualiza diretamente da v8.0.2.0 ou v9.0.2.0 para v9.1.0.0 sem downgrade");
-        Check(AllowedElevationActions.Contains("cpu_overboost"),
-            "Broker v9.1: Autoriza estritamente ação opcional cpu_overboost (zero kernel driver)");
+        // --- Ignite Pro 9.2 Complete Audit & Pro Features Tests ---
+        Check(Rules.AppVersion == "9.2.0.0" && Rules.DisplayVersion == "9.2",
+            "Versão 9.2: Metadados atualizados para Ignite Pro 9.2 (" + Rules.AppVersion + ")");
+        Check(UpdateService.IsNewerVersion("8.0.2.0", "9.2.0.0") && UpdateService.IsNewerVersion("9.1.0.0", "9.2.0.0") && !UpdateService.IsNewerVersion("9.2.0.0", "9.1.0.0"),
+            "Updater 9.2: Atualiza diretamente da v8.0.2.0 ou v9.1.0.0 para v9.2.0.0 sem downgrade");
+        Check(AllowedElevationActions.Contains("cpu_overboost") && AllowedElevationActions.Contains("win_update"),
+            "Broker v9.2: Autoriza estritamente ações opcionais cpu_overboost e win_update");
+        Check(Rules.Services.Count >= 30 && Rules.RecommendedUselessServices.Contains("DPS") &&
+              Rules.RecommendedUselessServices.Contains("PcaSvc") && Rules.RecommendedUselessServices.Contains("WSAIFabricSvc") &&
+              Rules.RecommendedUselessServices.Contains("InventorySvc") && !Rules.RecommendedUselessServices.Contains("WSearch"),
+            "Serviços v9.2: 30+ serviços inúteis homologados (SysMain, DPS, PcaSvc, IA, Telemetria) com WSearch opcional");
         var cleanReq = SpeedtestEngine.CreateNoCacheGet("https://speed.cloudflare.com/__down?bytes=10000000");
         Check(cleanReq.RequestUri.Query == "?bytes=10000000" && cleanReq.Headers.CacheControl.NoCache,
             "Speedtest v9.1: URL limpa ?bytes=10000000 + Cache-Control: no-cache (evita HTTP 403 Forbidden)");

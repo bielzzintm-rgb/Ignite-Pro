@@ -447,6 +447,10 @@ public static class Engine
                 string csv = a.Length >= 4 ? a[3] : "";
                 return CpuOverboostEngine.ExecuteElevatedPresetOrCustom(mode, csv) ? 0 : 1;
             }
+            if (action == "win_update" && a.Length == 3)
+            {
+                return DefenderEngine.ExecuteElevatedWindowsUpdateControl(a[2]) ? 0 : 1;
+            }
         }
         catch { }
         return 1;

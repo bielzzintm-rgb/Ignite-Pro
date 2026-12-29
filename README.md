@@ -1,4 +1,4 @@
-# Ignite Pro 9.1 (`v9.1.0.0`)
+# Ignite Pro 9.2 (`v9.2.0.0`)
 
 **Otimizador de desempenho, central anti-stutter (1% Low) e central gamer nativo para Windows 10/11 (x64, C# WPF / .NET Framework 4.8+)** — focado em fluidez real, baixa latência, telemetria Zero-Overhead **sem driver de kernel**, Medidor de Internet (Speedtest), ISLC Nativo + Timer `0.50 ms`, Central de Registro Reversível, Serviços Otimizados, controle transparente do Windows Defender e conformidade integral com a **LGPD (Lei nº 13.709/2018)**.
 

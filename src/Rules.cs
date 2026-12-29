@@ -5,9 +5,9 @@ using System.Text.RegularExpressions;
 
 public static class Rules
 {
-    public const string AppVersion = "9.1.0.0";
-    public const string DisplayVersion = "9.1";
-    public const string CatalogVersion = "2026.12.29-r21";
+    public const string AppVersion = "9.2.0.0";
+    public const string DisplayVersion = "9.2";
+    public const string CatalogVersion = "2026.12.29-r22";
     public const string Plan = "366ba081-540b-41f0-8485-51edda278bc1";
 
     // Official Windows Power Plan & Subgroup GUIDs
@@ -126,38 +126,72 @@ public static class Rules
     public static readonly Dictionary<string, string> Services = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
         {"SysMain", "SysMain (Superfetch — pré-carregamento em disco)"},
-        {"TapiSrv", "Telefonia (TAPI)"},
-        {"Fax", "Envio e recebimento de fax"},
-        {"MapsBroker", "Gerenciador de Mapas Baixados (Offline)"},
-        {"WMPNetworkSvc", "Compartilhamento de mídia do Windows Media Player"},
+        {"DPS", "Serviço de Política de Diagnóstico (picos de CPU/disco em jogos)"},
+        {"WdiSystemHost", "Host do Sistema de Diagnósticos"},
+        {"WdiServiceHost", "Host do Serviço de Diagnósticos"},
+        {"PcaSvc", "Assistente de Compatibilidade de Programas (hooks em apps)"},
+        {"InventorySvc", "Avaliação de Inventário e Compatibilidade (telemetria de apps)"},
         {"DiagTrack", "Telemetria e Experiências de Usuário Conectado"},
         {"dmwappushservice", "Serviço de Roteamento WAP Push (Telemetria)"},
         {"WerSvc", "Relatório de Erros do Windows (WER)"},
         {"diagnosticshub.standardcollector.service", "Coletor Padrão do Hub de Diagnóstico"},
+        {"whesvc", "Integridade e Experiências Otimizadas do Windows (Win 11)"},
+        {"WSAIFabricSvc", "Host de Componentes de IA do Windows (Copilot/IA fundo)"},
+        {"TrkWks", "Cliente de Rastreamento de Link Distribuído (rede corporativa)"},
+        {"DusmSvc", "Uso de Dados (monitoramento contínuo de tráfego em disco)"},
+        {"CDPSvc", "Plataforma de Dispositivos Conectados (cross-device)"},
+        {"lfsvc", "Serviço de Geolocalização (rastreamento de localização)"},
+        {"SSDPSRV", "Descoberta SSDP / UPnP na rede local"},
+        {"edgeupdate", "Microsoft Edge Update Service (auto-atualização oculta)"},
+        {"edgeupdatem", "Microsoft Edge Update Service Manual"},
+        {"TapiSrv", "Telefonia (TAPI)"},
+        {"Fax", "Envio e recebimento de fax"},
+        {"MapsBroker", "Gerenciador de Mapas Baixados (Offline)"},
+        {"WMPNetworkSvc", "Compartilhamento de mídia do Windows Media Player"},
         {"RetailDemo", "Serviço de Demonstração de Loja (RetailDemo)"},
         {"RemoteRegistry", "Registro Remoto"},
         {"PhoneSvc", "Serviço de Telefone"},
         {"SCardSvr", "Cartão Inteligente (Smart Card)"},
         {"ScDeviceEnum", "Serviço de Enumeração de Cartão Inteligente"},
-        {"WalletService", "Serviço de Carteira (WalletService)"}
+        {"WalletService", "Serviço de Carteira (WalletService)"},
+        {"WbioSrvc", "Serviço de Biometria do Windows (Windows Hello)"},
+        {"WSearch", "Windows Search (indexação de disco — opcional, desativa busca do Iniciar)"}
     };
 
     public static readonly HashSet<string> RecommendedUselessServices = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
-        "SysMain", "TapiSrv", "Fax", "MapsBroker", "WMPNetworkSvc",
-        "DiagTrack", "dmwappushservice", "WerSvc", "RetailDemo",
-        "RemoteRegistry", "PhoneSvc", "SCardSvr", "ScDeviceEnum", "WalletService"
+        "SysMain", "DPS", "WdiSystemHost", "WdiServiceHost", "PcaSvc", "InventorySvc",
+        "DiagTrack", "dmwappushservice", "WerSvc", "diagnosticshub.standardcollector.service",
+        "whesvc", "WSAIFabricSvc", "TrkWks", "DusmSvc", "CDPSvc", "lfsvc", "SSDPSRV",
+        "edgeupdate", "edgeupdatem", "TapiSrv", "Fax", "MapsBroker", "WMPNetworkSvc",
+        "RetailDemo", "RemoteRegistry", "PhoneSvc", "SCardSvr", "ScDeviceEnum", "WalletService"
     };
 
     public static readonly Dictionary<string, string> ServiceImpacts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
         {"SysMain", "Desativa o Superfetch (pré-carregamento em disco). Em SSDs modernos, reduz picos de disco e microtravamentos em jogos. 100% reversível."},
+        {"DPS", "Desativa o serviço de diagnóstico automático em segundo plano (causa picos aleatórios de CPU e disco durante jogos)."},
+        {"WdiSystemHost", "Host auxiliar do Serviço de Política de Diagnóstico (DPS). Seguro desativar para jogos."},
+        {"WdiServiceHost", "Host de serviço do diagnóstico automático do Windows. Seguro desativar para jogos."},
+        {"PcaSvc", "Assistente de compatibilidade para apps legados. Desativar evita monitoramento/hooks extras ao abrir jogos modernos."},
+        {"InventorySvc", "Coleta inventário contínuo de aplicativos instalados para telemetria/compatibilidade. Seguro desativar."},
+        {"whesvc", "Serviço de experiências e integridade do Windows 11 em segundo plano. Seguro desativar."},
+        {"WSAIFabricSvc", "Host de componentes de IA/Copilot rodando em segundo plano no Windows 11. Libera RAM e CPU ociosa."},
+        {"TrkWks", "Mantém links NTFS em domínios corporativos. Totalmente inútil em PCs domésticos e gamers."},
+        {"DusmSvc", "Registra estatísticas de uso de dados de rede em segundo plano. Seguro desativar em PCs com internet fixa."},
+        {"CDPSvc", "Sincronização entre dispositivos Microsoft (celular/nuvem). Seguro desativar se não usa integração entre aparelhos."},
+        {"lfsvc", "Monitoramento de geolocalização do PC. Seguro desativar em desktops."},
+        {"SSDPSRV", "Descoberta automática de dispositivos UPnP na rede local. Reduz tráfego e superfície de ataque."},
+        {"edgeupdate", "Atualizador em segundo plano do Microsoft Edge. Seguro desativar se não usa o Edge."},
+        {"edgeupdatem", "Atualizador manual do Microsoft Edge. Seguro desativar se não usa o Edge."},
+        {"WbioSrvc", "Leitor biométrico / Windows Hello. Seguro desativar em desktops sem leitor de digital ou câmera IR."},
         {"TapiSrv", "Suporte legado a modems/telefonia discada (TAPI). Seguro desativar em PCs domésticos e gamers."},
         {"MapsBroker", "Você perde o download e acesso automático a mapas offline do Windows."},
         {"WMPNetworkSvc", "Você perde o compartilhamento de bibliotecas do Windows Media Player na rede local."},
         {"Fax", "Você perde o envio e recebimento de fax pelo Windows."},
         {"DiagTrack", "Desativa a coleta contínua de telemetria diagnóstica em segundo plano."},
         {"dmwappushservice", "Desativa roteamento de mensagens WAP Push/telemetria corporativa."},
+        {"WSearch", "Desativa indexação de arquivos em segundo plano (libera disco/CPU). Aviso: a busca rápida no Menu Iniciar fica limitada."},
         {"WerSvc", "Evita geração e envio de relatórios/dumps pesados quando um programa fecha."},
         {"diagnosticshub.standardcollector.service", "Desativa coletor de telemetria diagnóstica em tempo real."},
         {"RetailDemo", "Modo demonstração usado apenas em PCs de vitrine de loja. 100% seguro desativar."},
@@ -172,10 +206,9 @@ public static class Rules
         {"XblGameSave", "Salvamento em nuvem de jogos Xbox. Protegido."},
         {"XboxGipSvc", "Suporte a controles Xbox. Protegido."},
         {"XboxNetApiSvc", "Rede multijogador Xbox. Protegido."},
-        {"WSearch", "Indexação de busca do Windows e Outlook. Somente leitura por padrão."},
-        {"WinDefend", "Proteção antivírus Microsoft Defender. Gerenciado na aba Windows Defender."},
+        {"WinDefend", "Proteção antivírus Microsoft Defender. Gerenciado na aba Windows Assignments."},
         {"mpssvc", "Firewall do Windows Defender. Protegido."},
-        {"wuauserv", "Atualizações de segurança do Windows Update. Protegido."},
+        {"wuauserv", "Atualizações do Windows Update. Gerenciado de forma explícita na aba Windows Assignments."},
         {"RpcSs", "Chamada de Procedimento Remoto essencial ao sistema. Protegido."},
         {"PlugPlay", "Detecção de dispositivos e drivers. Protegido."},
         {"Audiosrv", "Serviço de áudio do Windows. Protegido."},
@@ -241,7 +274,7 @@ public static class Rules
         "edge_uninstall", "edge_block_reinstall",
         "memory_clean", "debloat_tweak", "debloat_batch",
         "live_hags", "live_net_usb",
-        "stutter_tweak", "defender_realtime", "defender_exclusion", "cpu_overboost"
+        "stutter_tweak", "defender_realtime", "defender_exclusion", "cpu_overboost", "win_update"
     };
 
     public static bool Allowed(string id) =>

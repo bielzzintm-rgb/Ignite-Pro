@@ -20,10 +20,10 @@ using Forms = System.Windows.Forms;
 using static Engine;
 using static Rules;
 
-[assembly: System.Reflection.AssemblyVersion("9.1.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("9.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("9.2.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("9.2.0.0")]
 [assembly: System.Reflection.AssemblyProduct("Ignite Pro")]
-[assembly: System.Reflection.AssemblyTitle("Ignite Pro 9.1 (v9.1.0.0)")]
+[assembly: System.Reflection.AssemblyTitle("Ignite Pro 9.2 (v9.2.0.0)")]
 [assembly: System.Reflection.AssemblyCompany("Ignite Pro Open Source Project")]
 [assembly: System.Reflection.AssemblyDescription("Otimizador de desempenho, telemetria e central gamer open-source para Windows 10/11 (x64)")]
 [assembly: System.Reflection.AssemblyCopyright("Copyright (c) Ignite Pro Contributors (MIT License)")]
@@ -82,7 +82,7 @@ public partial class MainWindow : Window
         {
             (AppPage.WindowsRepair, "wrench", "Reparo do Windows"),
             (AppPage.ScriptRunner, "terminal", "Scripts (.ps1/.bat)"),
-            (AppPage.Defender, "shield", "Windows Defender"),
+            (AppPage.Defender, "shield", "Windows Assignments"),
             (AppPage.CpuOverboost, "zap", "CPU Overboost"),
             (AppPage.History, "history", "Histórico"),
             (AppPage.Settings, "settings", "Configurações")
@@ -406,7 +406,7 @@ public partial class MainWindow : Window
     public MainWindow(string captureDir = null)
     {
         _captureDir = captureDir;
-        Title = "Ignite Pro 9.1 — PC System Optimizer";
+        Title = "Ignite Pro 9.2 — PC System Optimizer";
         var wa = SystemParameters.WorkArea;
         Width = string.IsNullOrEmpty(_captureDir) ? Math.Min(1260, Math.Max(780, Math.Floor(wa.Width * 0.92))) : 1260;
         Height = string.IsNullOrEmpty(_captureDir) ? Math.Min(736, Math.Max(560, Math.Floor(wa.Height * 0.92))) : 736;
@@ -761,7 +761,7 @@ public partial class MainWindow : Window
         string titleSuffix = Engine.GamerModeActive
             ? (IsUltraCompactViewport ? "" : " (Modo Gamer)")
             : (_theme == AppTheme.Gamer && !IsUltraCompactViewport ? " (Gamer)" : "");
-        string titleBase = IsCompactViewport ? "Ignite Pro 9.1" : "Ignite Pro 9.1 — PC System Optimizer";
+        string titleBase = IsCompactViewport ? "Ignite Pro 9.2" : "Ignite Pro 9.2 — PC System Optimizer";
         _titleBarText = new TextBlock
         {
             Text = titleBase + titleSuffix,

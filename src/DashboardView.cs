@@ -144,7 +144,7 @@ public partial class MainWindow
 
         var a1 = MakeQuickActionCard("network", _pal.Accent, "Speedtest (Rede)", "Download, Upload, Ping & Jitter", "Medir", () => Navigate(AppPage.Speedtest));
         var a2 = MakeQuickActionCard("gamepad", _pal.Violet, "Anti-Stutter Valorant", "MPO, AMD Shader, ISLC & Registro", "Abrir", () => { _gamingSubTab = 1; Navigate(AppPage.GamingMode); });
-        var a3 = MakeQuickActionCard("shield", _pal.Violet, "Windows Defender", "Exclusões de jogos e proteção", "Gerenciar", () => Navigate(AppPage.Defender));
+        var a3 = MakeQuickActionCard("shield", _pal.Violet, "Windows Assignments", "Defender, Windows Update & Exclusões", "Gerenciar", () => Navigate(AppPage.Defender));
         a1.Margin = new Thickness(4); a2.Margin = new Thickness(4); a3.Margin = new Thickness(4);
         actGrid.Children.Add(a1); actGrid.Children.Add(a2); actGrid.Children.Add(a3);
         _body.Children.Add(actGrid);
