@@ -651,15 +651,16 @@ public partial class MainWindow
 
                     if (isInstalled)
                     {
+                        // STRICT UX RULE: Already installed -> ONLY show green "✓ Já Instalado" badge, NO reinstall button or toggle!
                         var okSp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                        okSp.Children.Add(VectorIcons.Create("check", ThemePalette.B("#22C55E"), 11));
+                        okSp.Children.Add(VectorIcons.Create("check", ThemePalette.B("#22C55E"), 12));
                         okSp.Children.Add(new TextBlock
                         {
-                            Text = "Instalado",
+                            Text = "Já Instalado",
                             Foreground = ThemePalette.B(_theme == AppTheme.Light ? "#15803D" : "#86EFAC"),
-                            FontSize = 10.5,
+                            FontSize = 11,
                             FontWeight = FontWeights.SemiBold,
-                            Margin = new Thickness(4, 0, 0, 0)
+                            Margin = new Thickness(5, 0, 0, 0)
                         });
                         var okPill = new Border
                         {
@@ -667,38 +668,36 @@ public partial class MainWindow
                             BorderBrush = ThemePalette.B(_theme == AppTheme.Light ? "#BBF7D0" : "#5522C55E"),
                             BorderThickness = new Thickness(1),
                             CornerRadius = new CornerRadius(10),
-                            Padding = new Thickness(8, 2.5, 9, 2.5),
-                            Margin = new Thickness(0, 0, 8, 0),
+                            Padding = new Thickness(10, 3, 11, 3),
                             Child = okSp
                         };
                         right.Children.Add(okPill);
                     }
                     else
                     {
-                        var srcBdg = MakeBadge(item.IsWebPortalOnly ? "Portal Oficial" : "winget Oficial");
+                        var srcBdg = MakeBadge(item.IsDirectVendorInstaller ? "Download Direto Oficial" : item.IsWebPortalOnly ? "Portal Oficial" : "winget Oficial");
                         srcBdg.Margin = new Thickness(0, 0, 8, 0);
                         right.Children.Add(srcBdg);
-                    }
 
-                    // Individual 1-click Install / Open Official Portal button
-                    var singleBtn = MakeSecondaryButton(
-                        item.IsWebPortalOnly ? "Baixar Oficial" : (isInstalled ? "Reinstalar" : "Instalar"),
-                        () => LaunchSoftwareInstallList(new List<CuratedSoftwareItem> { item }),
-                        26, 11,
-                        iconKey: item.IsWebPortalOnly ? "external" : "download",
-                        variant: isMyGpu ? "accent" : "default");
-                    singleBtn.Margin = new Thickness(0, 0, 8, 0);
-                    right.Children.Add(singleBtn);
+                        var singleBtn = MakeSecondaryButton(
+                            item.IsDirectVendorInstaller ? "Instalar Direto" : item.IsWebPortalOnly ? "Baixar Oficial" : "Instalar",
+                            () => LaunchSoftwareInstallList(new List<CuratedSoftwareItem> { item }),
+                            26, 11,
+                            iconKey: item.IsWebPortalOnly ? "external" : "download",
+                            variant: isMyGpu ? "accent" : "default");
+                        singleBtn.Margin = new Thickness(0, 0, 8, 0);
+                        right.Children.Add(singleBtn);
 
-                    // Toggle to include in multi-install batch
-                    if (!item.IsWebPortalOnly)
-                    {
-                        right.Children.Add(Gauges.CreateToggleSwitch(_pal, isSelected, on =>
+                        // Toggle to include in multi-install batch (supports both winget & direct AMD/NVIDIA!)
+                        if (!item.IsWebPortalOnly)
                         {
-                            if (on) _selectedSoftIds.Add(item.Id);
-                            else _selectedSoftIds.Remove(item.Id);
-                            BuildShellAndDraw();
-                        }, "Selecionar " + item.Name));
+                            right.Children.Add(Gauges.CreateToggleSwitch(_pal, isSelected, on =>
+                            {
+                                if (on) _selectedSoftIds.Add(item.Id);
+                                else _selectedSoftIds.Remove(item.Id);
+                                BuildShellAndDraw();
+                            }, "Selecionar " + item.Name));
+                        }
                     }
 
                     gSp.Children.Add(MakeSettingRow(item.IconKey, item.Name, $"{item.Vendor} • {item.Description}", right, titleWidth: 265));
@@ -725,12 +724,8 @@ public partial class MainWindow
                     _selectedSoftIds.Add(item.Id);
             }
         }
-        // If everything in the default kit is already installed, still select Visual C++ + DirectX so user sees the kit immediately
         if (_selectedSoftIds.Count == 0)
-        {
-            _selectedSoftIds.Add("rt_vcredist_all");
-            _selectedSoftIds.Add("rt_directx");
-        }
+            NotifySuccess("Todos os programas e runtimes essenciais do Kit Pós-Formatação já estão instalados neste computador!", "Ignite Pro • Tudo Instalado");
         BuildShellAndDraw();
     }
 
