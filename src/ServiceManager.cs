@@ -346,23 +346,27 @@ public static class ServiceManager
             return;
         }
 
-        // Homologated, not protected, no dependents, clean query
+        // Homologated, not protected, no active dependents, clean query
         item.CanStart = item.Status == ServiceControllerStatus.Stopped && item.StartTypeCode != "4";
         item.CanStop = item.Status == ServiceControllerStatus.Running && !item.HasActiveDependents;
-        item.CanModifyStartMode = item.Status == ServiceControllerStatus.Stopped && (item.StartTypeCode == "3" || item.StartTypeCode == "4");
+        // v9.0: Allow 1-click Disable/Manual even if Running (stops gracefully first when no active dependents!)
+        item.CanModifyStartMode = !item.HasActiveDependents && (item.StartTypeCode == "2" || item.StartTypeCode == "3" || item.StartTypeCode == "4");
 
-        if (!item.CanModifyStartMode && item.Status == ServiceControllerStatus.Running)
-            item.BlockReason = "Pare o serviço primeiro antes de alterar o tipo de inicialização.";
-        else if (!item.CanModifyStartMode && item.StartTypeCode != "3" && item.StartTypeCode != "4")
-            item.BlockReason = "Apenas serviços em modo Manual ou Desativado podem ser alternados.";
+        if (!item.CanModifyStartMode && item.HasActiveDependents)
+            item.BlockReason = "Possui serviços dependentes ativos no momento.";
     }
 
     public static bool ExecuteElevatedServiceMode(string serviceName, string targetStartMode, bool preserveDelayedAutoStart = false)
     {
         if (!Rules.ValidServiceStartMode(serviceName, targetStartMode)) return false;
         var current = InspectByName(serviceName);
-        if (current.QueryFailed || current.IsProtected || current.Dependents.Count > 0) return false;
-        if (current.Status != ServiceControllerStatus.Stopped) return false;
+        if (current.QueryFailed || current.IsProtected || current.HasActiveDependents) return false;
+
+        // If stopping/disabling a currently running optional service, stop it gracefully first!
+        if (targetStartMode == "4" && current.Status == ServiceControllerStatus.Running)
+        {
+            try { ExecuteElevatedServiceControl(serviceName, false); } catch { }
+        }
 
         string scMode = targetStartMode == "3" ? "demand" : targetStartMode == "4" ? "disabled" : (preserveDelayedAutoStart ? "delayed-auto" : "auto");
         Engine.Cmd("sc.exe", $"config \"{serviceName}\" start= {scMode}");

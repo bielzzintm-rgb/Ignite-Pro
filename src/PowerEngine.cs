@@ -268,9 +268,10 @@ public static class PowerEngine
             WriteAcRaw(igniteGuid, Rules.SubProcessorGuid, Rules.CpMinCores1Guid, 100); // Hybrid P/E class 1 if present
             WriteAcRaw(igniteGuid, Rules.SubProcessorGuid, Rules.CpMaxCoresGuid, 100);
 
-            // 2. Unlock CPU frequency & Aggressive Turbo Boost (allows clock to boost above base GHz!)
+            // 2. Unlock CPU frequency & Aggressive Turbo Boost while keeping PROCTHROTTLEMIN at 5%
+            // (prevents VRM thermal throttling on A320/B450/Ryzen & preserves Precision Boost 2 single-core headroom!)
             WriteAcRaw(igniteGuid, Rules.SubProcessorGuid, Rules.PerfBoostModeGuid, 2); // 2 = Aggressive
-            WriteAcRaw(igniteGuid, Rules.SubProcessorGuid, Rules.ProcThrottleMinGuid, 100);
+            WriteAcRaw(igniteGuid, Rules.SubProcessorGuid, Rules.ProcThrottleMinGuid, 5);
             WriteAcRaw(igniteGuid, Rules.SubProcessorGuid, Rules.ProcThrottleMaxGuid, 100);
             WriteAcRaw(igniteGuid, Rules.SubProcessorGuid, Rules.ProcFreqMaxGuid, 0); // 0 MHz = Unlimited
 

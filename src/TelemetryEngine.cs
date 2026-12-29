@@ -219,19 +219,78 @@ public static class TelemetryEngine
         }
     }
 
+    private static List<PerformanceCounter> _cachedGpuVramCounters;
+    private static bool _gpuVramCountersInit;
+    private static DateTime _lastGpuEngineWmiUtc = DateTime.MinValue;
+    private static double _cachedGpuUsagePct = double.NaN;
+    private static DateTime _lastAcpiTempUtc = DateTime.MinValue;
+    private static double _cachedCpuTempC = double.NaN;
+    private static string _cachedCpuTempSource = "Sensor indisponível";
+
+    private static readonly HashSet<string> KnownGameExeNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "VALORANT-Win64-Shipping", "VALORANT", "cs2", "FortniteClient-Win64-Shipping",
+        "r5apex", "RainbowSix", "Overwatch", "cod", "League of Legends", "GTA5", "Cyberpunk2077", "ForzaHorizon5"
+    };
+
+    /// <summary>
+    /// Ultra-lightweight check (zero WMI!) to detect if a competitive game is actively running
+    /// so Ignite Pro automatically pauses heavy telemetry polling (0% CPU overhead in-game).
+    /// </summary>
+    public static bool IsActiveGameRunning(out string detectedGameName)
+    {
+        detectedGameName = "";
+        try
+        {
+            var procs = Process.GetProcesses();
+            foreach (var p in procs)
+            {
+                try
+                {
+                    if (KnownGameExeNames.Contains(p.ProcessName))
+                    {
+                        detectedGameName = p.ProcessName;
+                        return true;
+                    }
+                }
+                catch { }
+                finally { p.Dispose(); }
+            }
+        }
+        catch { }
+        return false;
+    }
+
     private static double ReadSystemWideGpuDedicatedVramGb()
     {
         try
         {
-            var cat = new PerformanceCounterCategory("GPU Adapter Memory");
-            double maxGb = double.NaN;
-            foreach (var inst in cat.GetInstanceNames())
+            if (!_gpuVramCountersInit)
             {
-                using (var c = new PerformanceCounter("GPU Adapter Memory", "Dedicated Usage", inst, true))
+                _gpuVramCountersInit = true;
+                _cachedGpuVramCounters = new List<PerformanceCounter>();
+                var cat = new PerformanceCounterCategory("GPU Adapter Memory");
+                foreach (var inst in cat.GetInstanceNames())
+                {
+                    try
+                    {
+                        var c = new PerformanceCounter("GPU Adapter Memory", "Dedicated Usage", inst, true);
+                        c.NextValue();
+                        _cachedGpuVramCounters.Add(c);
+                    }
+                    catch { }
+                }
+            }
+            if (_cachedGpuVramCounters == null || _cachedGpuVramCounters.Count == 0) return double.NaN;
+            double maxGb = double.NaN;
+            foreach (var c in _cachedGpuVramCounters)
+            {
+                try
                 {
                     double gb = c.NextValue() / 1073741824.0;
                     if (double.IsNaN(maxGb) || gb > maxGb) maxGb = gb;
                 }
+                catch { }
             }
             return maxGb;
         }
@@ -525,22 +584,28 @@ public static class TelemetryEngine
             snap.UnparkedCoreCount = _logProcs;
         }
 
-        // Honest thermal sensor check (ACPI thermal zone — only reported if valid 15..115°C, never fabricated!)
-        try
+        // Honest thermal sensor check (throttled to once every 10s to eliminate WMI wmiprvse.exe spikes!)
+        if ((DateTime.UtcNow - _lastAcpiTempUtc).TotalSeconds >= 10)
         {
-            using (var s = new ManagementObjectSearcher(@"root\WMI", "SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature"))
-            foreach (ManagementObject o in s.Get())
+            _lastAcpiTempUtc = DateTime.UtcNow;
+            try
             {
-                double c = (Convert.ToDouble(o["CurrentTemperature"]) / 10.0) - 273.15;
-                if (c >= 15 && c <= 115)
+                using (var s = new ManagementObjectSearcher(@"root\WMI", "SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature"))
+                foreach (ManagementObject o in s.Get())
                 {
-                    snap.CpuTempCelsius = c;
-                    snap.CpuTempSource = "ACPI ThermalZone";
-                    break;
+                    double c = (Convert.ToDouble(o["CurrentTemperature"]) / 10.0) - 273.15;
+                    if (c >= 15 && c <= 115)
+                    {
+                        _cachedCpuTempC = c;
+                        _cachedCpuTempSource = "ACPI ThermalZone";
+                        break;
+                    }
                 }
             }
+            catch { }
         }
-        catch { }
+        snap.CpuTempCelsius = _cachedCpuTempC;
+        snap.CpuTempSource = _cachedCpuTempSource;
 
         // 2. RAM + Standby Cache + Memory Pressure
         try
@@ -574,20 +639,26 @@ public static class TelemetryEngine
             snap.GpuFanRpm = gFan;
             snap.GpuPowerWatts = gPower;
 
-            using (var s = new ManagementObjectSearcher("SELECT Name, UtilizationPercentage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine"))
+            // Throttle WMI GPUEngine query to once every 6s to prevent wmiprvse.exe DPC/CPU spikes (zero stutter!)
+            if ((DateTime.UtcNow - _lastGpuEngineWmiUtc).TotalSeconds >= 6)
             {
-                var groups = new Dictionary<string, double>();
-                foreach (ManagementObject o in s.Get())
+                _lastGpuEngineWmiUtc = DateTime.UtcNow;
+                using (var s = new ManagementObjectSearcher("SELECT Name, UtilizationPercentage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine"))
                 {
-                    string n = o["Name"]?.ToString() ?? "";
-                    int engIdx = n.IndexOf("engtype_", StringComparison.OrdinalIgnoreCase);
-                    string key = engIdx >= 0 ? n.Substring(engIdx) : "3D";
-                    double val = Convert.ToDouble(o["UtilizationPercentage"]);
-                    if (!groups.ContainsKey(key)) groups[key] = 0;
-                    groups[key] += val;
+                    var groups = new Dictionary<string, double>();
+                    foreach (ManagementObject o in s.Get())
+                    {
+                        string n = o["Name"]?.ToString() ?? "";
+                        int engIdx = n.IndexOf("engtype_", StringComparison.OrdinalIgnoreCase);
+                        string key = engIdx >= 0 ? n.Substring(engIdx) : "3D";
+                        double val = Convert.ToDouble(o["UtilizationPercentage"]);
+                        if (!groups.ContainsKey(key)) groups[key] = 0;
+                        groups[key] += val;
+                    }
+                    if (groups.Count > 0) _cachedGpuUsagePct = Math.Min(100.0, groups.Values.Max());
                 }
-                if (groups.Count > 0) snap.GpuUsagePercent = Math.Min(100.0, groups.Values.Max());
             }
+            snap.GpuUsagePercent = _cachedGpuUsagePct;
         }
         catch { }
 
@@ -730,8 +801,8 @@ public static class TelemetryEngine
             new DiskCleanupCategory
             {
                 Id = "shader_cache",
-                Name = "Cache de Shaders DirectX",
-                Description = "Cache compilado de shaders D3D (pode recriar ao abrir jogos)",
+                Name = "Cache de Shaders DirectX (Cuidado: pode causar stutter temporário em jogos!)",
+                Description = "Só marque se tiver travamentos gráficos/crash. Limpar obriga Valorant/jogos AMD a recompilar shaders.",
                 RootPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "D3DSCache"),
                 SafeDefault = false,
                 Selected = false

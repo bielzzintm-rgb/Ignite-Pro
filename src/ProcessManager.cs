@@ -195,6 +195,36 @@ public static class ProcessManager
         int session = -1;
         try { session = p.SessionId; } catch { }
 
+        string name = "";
+        try { name = p.ProcessName ?? ""; } catch { }
+
+        bool isProtected = pid == SelfPid || Rules.IsProtectedProcess(name) || session == 0;
+        bool sameSession = session == CurrentSessionId;
+
+        // Least-privilege & Antivirus Self-Defense respect:
+        // NEVER open handles (especially PROCESS_SET_INFORMATION) on protected system/security/antivirus processes
+        // or Session 0 services. Read only safe managed memory properties for display.
+        if (isProtected || !sameSession)
+        {
+            double safeWsMB = 0, safePrivMB = 0;
+            try { safeWsMB = p.WorkingSet64 / 1048576.0; safePrivMB = p.PrivateMemorySize64 / 1048576.0; } catch { }
+            return new ProcessItem
+            {
+                Identity = new ProcessIdentity { Pid = pid, CreateTimeUtcTicks = 0, SessionId = session },
+                Name = name,
+                WorkingSetMB = safeWsMB,
+                PrivateBytesMB = safePrivMB,
+                IsCurrentUserSession = sameSession,
+                IsProtected = isProtected,
+                IsElevatedOrInaccessible = true,
+                AccessNote = pid == SelfPid
+                    ? "Processo do próprio Ignite Pro (protegido)."
+                    : isProtected
+                        ? "Processo essencial do Windows, segurança/antivírus ou anti-cheat (somente leitura)."
+                        : "Pertence a outra sessão/usuário (somente leitura)."
+            };
+        }
+
         IntPtr hQuery = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
         long createTicks = 0, totalCpuTicks = 0;
         ulong ioBytes = 0;
@@ -258,14 +288,8 @@ public static class ProcessManager
             }
         }
 
-        // Check if we can acquire SET_INFORMATION (if not, it's elevated/protected/other user -> read-only)
-        bool canSet = false;
-        IntPtr hSet = OpenProcess(PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
-        if (hSet != IntPtr.Zero)
-        {
-            canSet = true;
-            CloseHandle(hSet);
-        }
+        // Only check control eligibility for non-protected user-session apps without probing protected/system processes
+        bool canSet = id.IsValid && !string.IsNullOrEmpty(exePath);
 
         ProcessPriorityClass? prio = null;
         try { prio = p.PriorityClass; } catch { }
@@ -279,21 +303,15 @@ public static class ProcessManager
         }
         catch { }
 
-        string name = p.ProcessName;
-        bool isProtected = pid == SelfPid || Rules.IsProtectedProcess(name) || session == 0;
-        bool sameSession = session == CurrentSessionId;
         bool ecoActive;
         lock (_lock)
         {
             ecoActive = ModifiedProcesses.TryGetValue(id, out var rec) && rec.AppliedEcoQoS;
         }
 
-        string note = "";
-        if (pid == SelfPid) note = "Processo do próprio Ignite Pro (protegido).";
-        else if (isProtected) note = "Processo essencial do Windows, segurança ou anti-cheat (somente leitura).";
-        else if (!sameSession) note = "Pertence a outra sessão/usuário (somente leitura).";
-        else if (!canSet || !id.IsValid) note = "Processo elevado ou sem permissão de controle (somente leitura).";
-        else note = "Aplicativo da sessão atual elegível para controle seguro.";
+        string note = !canSet || !id.IsValid
+            ? "Processo elevado ou sem permissão de controle (somente leitura)."
+            : "Aplicativo da sessão atual elegível para controle seguro.";
 
         return new ProcessItem
         {
@@ -478,15 +496,32 @@ public static class ProcessManager
         finally { CloseHandle(h); }
     }
 
-    // Gaming Mode Background Silencer: applies EcoQoS + BelowNormal to non-foreground, non-protected, non-game user background processes
+    private static HashSet<string> BuildSavedGameProcessNames()
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            foreach (var gp in GameProfileManager.LoadAllProfiles())
+            {
+                if (!string.IsNullOrWhiteSpace(gp.ExePath))
+                    names.Add(Path.GetFileNameWithoutExtension(gp.ExePath));
+            }
+        }
+        catch { }
+        return names;
+    }
+
+    // Gaming Mode Background Silencer: applies EcoQoS to non-protected, non-game user background processes
     public static int SilenceBackgroundAppsForGaming(HashSet<int> excludePids)
     {
         int count = 0;
+        var savedGames = BuildSavedGameProcessNames();
         var items = Collect();
         foreach (var item in items)
         {
             if (!item.CanControl) continue;
             if (excludePids != null && excludePids.Contains(item.Pid)) continue;
+            if (savedGames.Contains(item.Name) || LiveStreamRules.IsProcessProtectedFromLiveTweaks(item.Name)) continue;
             // Only throttle non-critical background apps with > 20 MB RAM or active CPU
             if (item.PrivateBytesMB < 20 && item.CpuPercent < 0.5) continue;
             var res = SetEcoQoSSafe(item.Identity, true);

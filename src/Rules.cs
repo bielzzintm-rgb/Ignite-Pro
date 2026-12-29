@@ -5,9 +5,9 @@ using System.Text.RegularExpressions;
 
 public static class Rules
 {
-    public const string AppVersion = "8.0.2.0";
-    public const string DisplayVersion = "8.0";
-    public const string CatalogVersion = "2026.12.28-r17";
+    public const string AppVersion = "9.0.0.0";
+    public const string DisplayVersion = "9.0";
+    public const string CatalogVersion = "2026.12.29-r18";
     public const string Plan = "366ba081-540b-41f0-8485-51edda278bc1";
 
     // Official Windows Power Plan & Subgroup GUIDs
@@ -122,19 +122,50 @@ public static class Rules
         {"SilentInstalledAppsEnabled", "Instalar aplicativos sugeridos"}
     };
 
-    // Homologated optional services allowed for Manual <-> Disabled transition (only when stopped & no dependents)
+    // Homologated optional services allowed for Manual <-> Disabled transition (stops cleanly if running with no active dependents)
     public static readonly Dictionary<string, string> Services = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
-        {"MapsBroker", "Mapas offline"},
-        {"WMPNetworkSvc", "Compartilhamento de mídia do Windows"},
-        {"Fax", "Envio e recebimento de fax"}
+        {"SysMain", "SysMain (Superfetch — pré-carregamento em disco)"},
+        {"TapiSrv", "Telefonia (TAPI)"},
+        {"Fax", "Envio e recebimento de fax"},
+        {"MapsBroker", "Gerenciador de Mapas Baixados (Offline)"},
+        {"WMPNetworkSvc", "Compartilhamento de mídia do Windows Media Player"},
+        {"DiagTrack", "Telemetria e Experiências de Usuário Conectado"},
+        {"dmwappushservice", "Serviço de Roteamento WAP Push (Telemetria)"},
+        {"WerSvc", "Relatório de Erros do Windows (WER)"},
+        {"diagnosticshub.standardcollector.service", "Coletor Padrão do Hub de Diagnóstico"},
+        {"RetailDemo", "Serviço de Demonstração de Loja (RetailDemo)"},
+        {"RemoteRegistry", "Registro Remoto"},
+        {"PhoneSvc", "Serviço de Telefone"},
+        {"SCardSvr", "Cartão Inteligente (Smart Card)"},
+        {"ScDeviceEnum", "Serviço de Enumeração de Cartão Inteligente"},
+        {"WalletService", "Serviço de Carteira (WalletService)"}
+    };
+
+    public static readonly HashSet<string> RecommendedUselessServices = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "SysMain", "TapiSrv", "Fax", "MapsBroker", "WMPNetworkSvc",
+        "DiagTrack", "dmwappushservice", "WerSvc", "RetailDemo",
+        "RemoteRegistry", "PhoneSvc", "SCardSvr", "ScDeviceEnum", "WalletService"
     };
 
     public static readonly Dictionary<string, string> ServiceImpacts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
+        {"SysMain", "Desativa o Superfetch (pré-carregamento em disco). Em SSDs modernos, reduz picos de disco e microtravamentos em jogos. 100% reversível."},
+        {"TapiSrv", "Suporte legado a modems/telefonia discada (TAPI). Seguro desativar em PCs domésticos e gamers."},
         {"MapsBroker", "Você perde o download e acesso automático a mapas offline do Windows."},
         {"WMPNetworkSvc", "Você perde o compartilhamento de bibliotecas do Windows Media Player na rede local."},
         {"Fax", "Você perde o envio e recebimento de fax pelo Windows."},
+        {"DiagTrack", "Desativa a coleta contínua de telemetria diagnóstica em segundo plano."},
+        {"dmwappushservice", "Desativa roteamento de mensagens WAP Push/telemetria corporativa."},
+        {"WerSvc", "Evita geração e envio de relatórios/dumps pesados quando um programa fecha."},
+        {"diagnosticshub.standardcollector.service", "Desativa coletor de telemetria diagnóstica em tempo real."},
+        {"RetailDemo", "Modo demonstração usado apenas em PCs de vitrine de loja. 100% seguro desativar."},
+        {"RemoteRegistry", "Impede edição remota do Registro pela rede. Recomendado desativar por segurança e desempenho."},
+        {"PhoneSvc", "Gerencia estado de telefonia celular no PC. Seguro desativar se não usa modem 4G/5G interno."},
+        {"SCardSvr", "Leitor físico de cartão inteligente corporativo. Seguro desativar se não usa leitor de Smart Card."},
+        {"ScDeviceEnum", "Enumeração de leitores de cartão inteligente. Seguro desativar se não usa Smart Card."},
+        {"WalletService", "Serviço legado da Carteira Microsoft. Seguro desativar."},
         {"Spooler", "Impressão local e virtual (incluindo PDF). Protegido contra desativação automática."},
         {"bthserv", "Conexões Bluetooth (fones, controles, teclados). Somente leitura até validação de pareamento."},
         {"XblAuthManager", "Autenticação Xbox Live / Game Pass. Protegido para preservar jogos da Loja."},
@@ -142,7 +173,7 @@ public static class Rules
         {"XboxGipSvc", "Suporte a controles Xbox. Protegido."},
         {"XboxNetApiSvc", "Rede multijogador Xbox. Protegido."},
         {"WSearch", "Indexação de busca do Windows e Outlook. Somente leitura por padrão."},
-        {"WinDefend", "Proteção antivírus Microsoft Defender. Protegido."},
+        {"WinDefend", "Proteção antivírus Microsoft Defender. Gerenciado na aba Windows Defender."},
         {"mpssvc", "Firewall do Windows Defender. Protegido."},
         {"wuauserv", "Atualizações de segurança do Windows Update. Protegido."},
         {"RpcSs", "Chamada de Procedimento Remoto essencial ao sistema. Protegido."},
@@ -163,7 +194,11 @@ public static class Rules
         "Audiosrv", "AudioEndpointBuilder", "Dhcp", "Dnscache", "nsi", "NlaSvc", "netprofm", "LanmanWorkstation",
         "CryptSvc", "KeyIso", "VaultSvc", "msiserver", "TrustedInstaller", "Appinfo",
         "vds", "VSS", "SDRSVC", "Spooler", "XblAuthManager", "XblGameSave", "XboxGipSvc", "XboxNetApiSvc",
-        "vgc", "vgk", "BEService", "EasyAntiCheat", "EasyAntiCheat_EOS", "FACEITService"
+        "vgc", "vgk", "BEService", "EasyAntiCheat", "EasyAntiCheat_EOS", "FACEITService",
+        // Third-party Antivirus / Security services (strictly read-only, never touched)
+        "AVP", "AVP21.3", "AVP21.13", "AVP21.14", "AVP21.15", "AVP21.16", "AVP21.17", "AVP21.18", "AVP21.19", "AVP21.20",
+        "klnagent", "KSDE5.0", "KSDE5.14", "KSDE5.15", "KSDE5.16", "KSDE5.17", "KSDE5.18", "KSDE5.19", "KSDE5.20",
+        "AvastSvc", "AVGSvc", "vsserv", "bdredline", "ekrn", "MBAMService", "McAfeeFramework", "NortonSecurity"
     };
 
     public static readonly HashSet<string> ProtectedProcesses = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -172,8 +207,24 @@ public static class Rules
         "winlogon", "fontdrvhost", "dwm", "svchost", "Memory Compression", "MsMpEng", "NisSrv",
         "SecurityHealthService", "SecurityHealthSystray", "SgrmBroker", "conhost", "sihost",
         "taskhostw", "explorer", "ShellExperienceHost", "StartMenuExperienceHost", "SearchHost",
-        "vgc", "vgtray", "BEService", "EasyAntiCheat", "EasyAntiCheat_EOS", "IgnitePro", "audiodg"
+        "vgc", "vgtray", "BEService", "EasyAntiCheat", "EasyAntiCheat_EOS", "IgnitePro", "audiodg",
+        // Third-party Antivirus / Security processes (strictly protected from OpenProcess/EcoQoS/WorkingSet)
+        "avp", "avpui", "avpsus", "klnagent", "ksde", "ksdeui", "klwtblfs", "kavfs", "kavtray",
+        "bdagent", "vsserv", "bdservicehost", "bdwtxag", "AvastSvc", "AvastUI", "AVGSvc", "AVGUI",
+        "ekrn", "egui", "MBAMService", "mbamtray", "NortonSecurity", "nsWscSvc", "mcshield", "mfemms",
+        "VALORANT", "VALORANT-Win64-Shipping", "RiotClientServices", "RiotClientUx", "RiotClientUxRender", "RiotClientCrashHandler",
+        "cs2", "FortniteClient-Win64-Shipping", "r5apex", "cod", "RainbowSix", "Overwatch", "League of Legends"
     };
+
+    public static bool IsSecurityOrKernelProcess(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return true;
+        if (ProtectedProcesses.Contains(name)) return true;
+        // Also match versioned security service names like AVP21.x, KSDE*, kaspersky*, defender*
+        return name.StartsWith("avp", StringComparison.OrdinalIgnoreCase) ||
+               name.StartsWith("ksde", StringComparison.OrdinalIgnoreCase) ||
+               name.StartsWith("kl", StringComparison.OrdinalIgnoreCase) && name.IndexOf("kaspersky", StringComparison.OrdinalIgnoreCase) >= 0;
+    }
 
     public static readonly HashSet<string> AllowedPowerKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
@@ -185,11 +236,12 @@ public static class Rules
     public static readonly HashSet<string> AllowedElevationActions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         "plan", "power_ac", "gamer_on", "gamer_off",
-        "service_mode", "service_start", "service_stop",
+        "service_mode", "service_start", "service_stop", "service_stop_disable",
         "dns_set", "dns_dhcp",
         "edge_uninstall", "edge_block_reinstall",
         "memory_clean", "debloat_tweak", "debloat_batch",
-        "live_hags", "live_net_usb"
+        "live_hags", "live_net_usb",
+        "stutter_tweak", "defender_realtime", "defender_exclusion"
     };
 
     public static bool Allowed(string id) =>
@@ -197,10 +249,12 @@ public static class Rules
         (Apps.ContainsKey(id) || Options.ContainsKey(id) || Services.ContainsKey(id));
 
     public static bool IsProtectedService(string name) =>
-        string.IsNullOrWhiteSpace(name) || ProtectedServices.Contains(name);
+        string.IsNullOrWhiteSpace(name) || ProtectedServices.Contains(name) ||
+        name.StartsWith("AVP", StringComparison.OrdinalIgnoreCase) ||
+        name.StartsWith("KSDE", StringComparison.OrdinalIgnoreCase);
 
     public static bool IsProtectedProcess(string name) =>
-        string.IsNullOrWhiteSpace(name) || ProtectedProcesses.Contains(name);
+        string.IsNullOrWhiteSpace(name) || ProtectedProcesses.Contains(name) || IsSecurityOrKernelProcess(name);
 
     public static bool Default(string id, int level)
     {

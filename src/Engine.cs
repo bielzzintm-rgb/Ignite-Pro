@@ -226,6 +226,21 @@ public static class Engine
         {
             return DebloatEngine.ReadTweakState(key);
         }
+        if (AntiStutterEngine.IsValidTweakId(key))
+        {
+            return AntiStutterEngine.ReadState(key);
+        }
+        if (key == "defender_realtime")
+        {
+            var st = DefenderEngine.ReadStatus();
+            return st.QuerySuccess ? (st.RealTimeProtectionEnabled ? "1" : "0") : "-";
+        }
+        if (key.StartsWith("defender_excl:", StringComparison.OrdinalIgnoreCase))
+        {
+            string p = key.Substring("defender_excl:".Length);
+            var st = DefenderEngine.ReadStatus();
+            return st.ExclusionPaths.Any(x => string.Equals(x.TrimEnd('\\'), p.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) ? "1" : "0";
+        }
         if (key.StartsWith("startup_hkcu:", StringComparison.OrdinalIgnoreCase))
         {
             string valName = key.Substring("startup_hkcu:".Length);
@@ -409,6 +424,23 @@ public static class Engine
             {
                 return LiveStreamEngine.ExecuteElevatedLiveNetUsb(a[2] == "1") ? 0 : 1;
             }
+            if (action == "stutter_tweak" && a.Length == 4 && AntiStutterEngine.IsValidTweakId(a[2]))
+            {
+                return AntiStutterEngine.ExecuteElevatedTweak(a[2], a[3]) ? 0 : 1;
+            }
+            if (action == "service_stop_disable" && a.Length == 3)
+            {
+                return ServiceManager.ExecuteElevatedServiceMode(a[2], "4") ? 0 : 1;
+            }
+            if (action == "defender_realtime" && a.Length == 3 && (a[2] == "0" || a[2] == "1"))
+            {
+                // a[2] == "0" means disable RealTimeProtection; "1" means enable RealTimeProtection
+                return DefenderEngine.ExecuteElevatedRealTimeToggle(disableRealTime: a[2] == "0") ? 0 : 1;
+            }
+            if (action == "defender_exclusion" && a.Length == 4 && (a[2] == "add" || a[2] == "remove"))
+            {
+                return DefenderEngine.ExecuteElevatedExclusion(a[3], add: a[2] == "add") ? 0 : 1;
+            }
         }
         catch { }
         return 1;
@@ -440,7 +472,7 @@ public static class Engine
         if (Services.ContainsKey(key) && !ValidServiceStartMode(key, val))
             throw new InvalidOperationException("Transição de serviço não autorizada pelo catálogo.");
 
-        string scope = (key == "plan" || AllowedPowerKeys.Contains(key) || Services.ContainsKey(key) || key.StartsWith("dns:") || DebloatEngine.IsValidDebloatId(key) || key == "live_hags" || key == "live_net_usb") ? "Machine" : "User";
+        string scope = (key == "plan" || AllowedPowerKeys.Contains(key) || Services.ContainsKey(key) || key.StartsWith("dns:") || DebloatEngine.IsValidDebloatId(key) || AntiStutterEngine.IsValidTweakId(key) || key == "live_hags" || key == "live_net_usb" || key == "defender_realtime" || key.StartsWith("defender_excl:", StringComparison.OrdinalIgnoreCase)) ? "Machine" : "User";
         var entry = Journal.RecordIntent(key, "change", label, preType, prev, val, scope, batchId, sequence, false, dependsOnOpId);
 
         try
@@ -536,6 +568,22 @@ public static class Engine
             else
                 Elevate("debloat_tweak", key, enable ? "1" : "0", enable ? "" : newVal);
         }
+        else if (AntiStutterEngine.IsValidTweakId(key))
+        {
+            if (key.Equals("stutter_menu_delay", StringComparison.OrdinalIgnoreCase))
+                AntiStutterEngine.ExecuteElevatedTweak(key, newVal);
+            else
+                Elevate("stutter_tweak", key, newVal);
+        }
+        else if (key == "defender_realtime")
+        {
+            Elevate("defender_realtime", newVal == "1" ? "1" : "0");
+        }
+        else if (key.StartsWith("defender_excl:", StringComparison.OrdinalIgnoreCase))
+        {
+            string p = key.Substring("defender_excl:".Length);
+            Elevate("defender_exclusion", newVal == "1" ? "add" : "remove", p);
+        }
         else if (key.StartsWith("startup_hkcu:", StringComparison.OrdinalIgnoreCase))
         {
             string valName = key.Substring("startup_hkcu:".Length);
@@ -595,12 +643,21 @@ public static class Engine
             SilencedBackgroundCount = silenced;
         }
 
+        // 4. Auto-start native ISLC & 0.50 ms Timer Resolution if enabled by user
+        try
+        {
+            if (IslcTimerEngine.Config.AutoStartWithGamerMode)
+                IslcTimerEngine.StartMonitor();
+        }
+        catch { }
+
         GamerModeActive = true;
-        return (true, $"Modo Gamer Ativo! Plano Ignite Máximo, 100% núcleos desestacionados, Turbo Boost Agressivo (clock liberado acima da base) e {silenced} tarefa(s) em EcoQoS.");
+        return (true, $"Modo Gamer Ativo! Plano Ignite Máximo (PROCTHROTTLEMIN=5% anti-stutter, 100% núcleos ativos, Turbo Agressivo), Timer/ISLC ativo e {silenced} tarefa(s) em EcoQoS.");
     }
 
     public static (bool ok, string summary) DeactivateGamerExtremeMode()
     {
+        try { IslcTimerEngine.StopMonitor(); } catch { }
         int restoredProcs = ProcessManager.RestoreAllModifiedProcesses();
         SilencedBackgroundCount = 0;
 

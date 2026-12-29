@@ -76,10 +76,9 @@ public partial class MainWindow
         heroCard.Margin = new Thickness(0, 0, 0, 12);
         _body.Children.Add(heroCard);
 
-        // 2. MAIN 2-COLUMN SPLIT: Left = Isolamento Inteligente de CPU | Right = GPU, Encoder & Rede
-        var mainSplit = new Grid { Margin = new Thickness(0, 0, 0, 12) };
-        mainSplit.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(50, GridUnitType.Star) });
-        mainSplit.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(50, GridUnitType.Star) });
+        // 2. MAIN 2-COLUMN SPLIT (Responsive: stacks cleanly on small windows!)
+        var mainSplit = MakeResponsiveSplitGrid(50, 50);
+        mainSplit.Margin = new Thickness(0, 0, 0, 12);
 
         // ---- LEFT CARD: Visual CPU Core Isolation Diagram ----
         var cpuSp = new StackPanel();
@@ -220,9 +219,7 @@ public partial class MainWindow
         cpuSp.Children.Add(detBox);
 
         var leftCard = MakeCard(cpuSp, new Thickness(16, 14, 16, 14));
-        leftCard.Margin = new Thickness(0, 0, 7, 0);
-        Grid.SetColumn(leftCard, 0);
-        mainSplit.Children.Add(leftCard);
+        PlaceInResponsiveSplit(mainSplit, leftCard, 0);
 
         // ---- RIGHT CARD: GPU, Encoder & Rede Controls ----
         var rightSp = new StackPanel();
@@ -300,9 +297,7 @@ public partial class MainWindow
             on => { _liveSilenceBgAndRam = on; BuildShellAndDraw(); }));
 
         var rightCard = MakeCard(rightSp, new Thickness(16, 14, 16, 10));
-        rightCard.Margin = new Thickness(7, 0, 0, 0);
-        Grid.SetColumn(rightCard, 1);
-        mainSplit.Children.Add(rightCard);
+        PlaceInResponsiveSplit(mainSplit, rightCard, 1);
 
         _body.Children.Add(mainSplit);
 
@@ -324,15 +319,15 @@ public partial class MainWindow
         recHead.Children.Add(hwBadge);
         recSp.Children.Add(recHead);
 
-        var recGrid = new Grid();
-        for (int i = 0; i < 3; i++) recGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var recGrid = MakeResponsiveUniformGrid(3, 2, 1);
+        recGrid.Margin = new Thickness(-3, 0, -3, 0);
 
         var p1 = MakeRecPill("gpu", rec.EncoderText);
         var p2 = MakeRecPill("play", rec.QualityText);
         var p3 = MakeRecPill("sparkle", rec.GameTipText);
-        p1.Margin = new Thickness(0, 0, 6, 0); Grid.SetColumn(p1, 0);
-        p2.Margin = new Thickness(3, 0, 3, 0); Grid.SetColumn(p2, 1);
-        p3.Margin = new Thickness(6, 0, 0, 0); Grid.SetColumn(p3, 2);
+        p1.Margin = new Thickness(3);
+        p2.Margin = new Thickness(3);
+        p3.Margin = new Thickness(3);
         recGrid.Children.Add(p1); recGrid.Children.Add(p2); recGrid.Children.Add(p3);
         recSp.Children.Add(recGrid);
 

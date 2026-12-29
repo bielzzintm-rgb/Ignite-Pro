@@ -241,11 +241,27 @@ class Checks
         Check(AllowedElevationActions.Contains("live_hags") && AllowedElevationActions.Contains("live_net_usb"),
             "Modo Live: Broker elevado autoriza apenas ações estritas live_hags e live_net_usb");
 
-        // --- Ignite Pro 8.0 Final Polish Tests ---
-        Check(Rules.AppVersion.StartsWith("8.0.") && Rules.DisplayVersion == "8.0",
-            "Versão 8.0: Metadados atualizados para Ignite Pro 8.0 (" + Rules.AppVersion + ")");
-        Check(UpdateService.IsNewerVersion("7.0.5.3", "8.0.1.0") && !UpdateService.IsNewerVersion("8.0.1.0", "8.0.0.0"),
-            "Updater 8.0: Salta diretamente de qualquer versão anterior para a última release (v8.0.1.0)");
+        // --- Ignite Pro 9.0 Complete Audit & New Features Tests ---
+        Check(Rules.AppVersion.StartsWith("9.0.") && Rules.DisplayVersion == "9.0",
+            "Versão 9.0: Metadados atualizados para Ignite Pro 9.0 (" + Rules.AppVersion + ")");
+        Check(UpdateService.IsNewerVersion("8.0.2.0", "9.0.0.0") && !UpdateService.IsNewerVersion("9.0.0.0", "8.0.2.0"),
+            "Updater 9.0: Atualiza diretamente da v8.0.2.0 para v9.0.0.0 sem downgrade");
+        Check(Rules.Services.ContainsKey("SysMain") && Rules.Services.ContainsKey("TapiSrv") && Rules.Services.ContainsKey("Fax") && Rules.Services.ContainsKey("DiagTrack"),
+            "Serviços v9.0: SysMain, Telefonia (TapiSrv), Fax e Telemetria homologados com segurança");
+        Check(Rules.IsProtectedService("vgc") && Rules.IsProtectedService("vgk") && Rules.IsProtectedProcess("VALORANT-Win64-Shipping") && Rules.IsProtectedProcess("RiotClientServices"),
+            "Blindagem Valorant/Vanguard: vgc, vgk, VALORANT e RiotClientServices 100% protegidos");
+        Check(Rules.IsProtectedProcess("avp") && Rules.IsProtectedProcess("avpui") && Rules.IsProtectedProcess("AVP21.18") &&
+              Rules.IsProtectedProcess("bdagent") && Rules.IsProtectedProcess("AvastUI") && Rules.IsProtectedProcess("ekrn") &&
+              Rules.IsProtectedService("AVP") && Rules.IsProtectedService("AVP21.18") && Rules.IsProtectedService("AvastSvc"),
+            "Blindagem Antivírus: Kaspersky (avp/avpui), Bitdefender, Avast e ESET 100% protegidos contra handles/EcoQoS");
+        Check(AllowedElevationActions.Contains("stutter_tweak") && AllowedElevationActions.Contains("defender_realtime") && AllowedElevationActions.Contains("defender_exclusion"),
+            "Broker v9.0: Autoriza estritamente stutter_tweak, defender_realtime e defender_exclusion");
+        Check(SpeedtestEngine.ParseEdgeFromCfRay("a7165f2a3e14d8cb-GRU").Contains("São Paulo"),
+            "Speedtest v9.0: Identifica datacenter Edge brasileiro via CF-Ray (GRU -> São Paulo)");
+        Check(Math.Abs(SpeedtestEngine.ComputeJitterMs(new[] { 10.0, 12.0, 10.0, 14.0 }) - (8.0 / 3.0)) < 0.01,
+            "Speedtest v9.0: Cálculo RFC 3550 de Jitter preciso");
+        Check(SpeedtestEngine.ComputeBufferbloatGrade(12, 15) == "A+" && SpeedtestEngine.ComputeBufferbloatGrade(12, 180) == "F",
+            "Speedtest v9.0: Classificação de Bufferbloat (A+..F) validada");
         Check(SoftwareCatalogEngine.IsTrustedVendorInstallerUrl("https://drivers.amd.com/drivers/installer/26.20/whql/amd-setup.exe") &&
               SoftwareCatalogEngine.IsTrustedVendorInstallerUrl("https://us.download.nvidia.com/nvapp/client/11.0/x64/NVIDIA_app_x64.exe") &&
               !SoftwareCatalogEngine.IsTrustedVendorInstallerUrl("http://drivers.amd.com/setup.exe") &&
@@ -263,9 +279,10 @@ class Checks
             "Instalador: Sanitiza aspas em diretório personalizado evitando injeção");
         var winrarItem = SoftwareCatalogEngine.Catalog.First(x => x.Id == "ut_winrar");
         var vcItem = SoftwareCatalogEngine.Catalog.First(x => x.Id == "rt_vcredist_all");
-        Check(winrarItem.SupportsCustomLocation && !vcItem.SupportsCustomLocation &&
+        var chromeItem = SoftwareCatalogEngine.Catalog.First(x => x.Id == "br_chrome");
+        Check(winrarItem.SupportsCustomLocation && !vcItem.SupportsCustomLocation && !chromeItem.SupportsCustomLocation &&
               SoftwareCatalogEngine.GetDefaultInstallFolder(winrarItem).Contains("WinRAR"),
-            "Instalador: Sugere pasta padrão dedicada para apps e pasta do sistema para runtimes C++/DirectX");
+            "Instalador v9.0: Chrome/Discord/Runtimes usam caminho fixo oficial evitando falhas --location");
         var (spExe, spArgs) = StartupModeHelper.SplitExecutableAndArgs("\"C:\\Program Files\\LGHUB\\lghub_system_tray.exe\" --foo");
         Check(spExe.EndsWith("lghub_system_tray.exe") && spArgs == "--foo" &&
               StartupModeHelper.AppendNativeSilentFlag(spExe, "").Equals("--background"),

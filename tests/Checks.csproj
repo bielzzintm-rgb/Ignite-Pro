@@ -11,5 +11,6 @@
     <Compile Include="../src/StartupModeHelper.cs" Link="StartupModeHelper.cs" />
     <Compile Include="../src/SoftwareCatalogEngine.cs" Link="SoftwareCatalogEngine.cs" />
     <Compile Include="../src/LiveStreamRules.cs" Link="LiveStreamRules.cs" />
+    <Compile Include="../src/SpeedtestEngine.cs" Link="SpeedtestEngine.cs" />
   </ItemGroup>
 </Project>

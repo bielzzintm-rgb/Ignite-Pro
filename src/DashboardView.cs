@@ -20,9 +20,9 @@ public partial class MainWindow
     {
         bool isLight = _theme == AppTheme.Light;
 
-        var headGrid = new Grid { Margin = new Thickness(0, 0, 0, 10) };
-        headGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        headGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        // Responsive Top Header (never clips buttons on medium/small windows!)
+        var headSplit = MakeResponsiveSplitGrid(58, 42);
+        headSplit.Margin = new Thickness(0, 0, 0, 10);
 
         var leftHead = new StackPanel();
         leftHead.Children.Add(new TextBlock { Text = "Welcome", Foreground = _pal.TextMuted, FontSize = 12 });
@@ -32,10 +32,11 @@ public partial class MainWindow
         {
             Text = "Status do Sistema: Monitorando",
             Foreground = _pal.TextPrimary,
-            FontSize = 22,
+            FontSize = IsCompactViewport ? 19 : 21.5,
             FontWeight = FontWeights.Bold,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 10, 2)
+            Margin = new Thickness(0, 0, 10, 2),
+            TextWrapping = TextWrapping.Wrap
         };
         statusRow.Children.Add(statusTitle);
 
@@ -64,54 +65,53 @@ public partial class MainWindow
         });
         leftHead.Children.Add(statusRow);
 
-        var scanInfo = new TextBlock { Text = "Última leitura: aguardando amostra…", Foreground = _pal.TextMuted, FontSize = 11.5 };
+        var scanInfo = new TextBlock { Text = "Última leitura: aguardando amostra…", Foreground = _pal.TextMuted, FontSize = 11.5, TextWrapping = TextWrapping.Wrap };
         leftHead.Children.Add(scanInfo);
-        headGrid.Children.Add(leftHead);
+        PlaceInResponsiveSplit(headSplit, leftHead, 0);
 
-        var rightHead = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
-        var topActs = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        var rightHead = new StackPanel { HorizontalAlignment = IsCompactViewport ? HorizontalAlignment.Left : HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        var topActs = new WrapPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = IsCompactViewport ? HorizontalAlignment.Left : HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
 
-        // 1. Otimização Completa (Tudo Integrado em 1 Clique!)
-        topActs.Children.Add(MakePrimaryButton(
+        var optAllBtn = MakePrimaryButton(
             _theme == AppTheme.Gamer ? "flame" : "sparkle",
             "Otimização Completa",
             () => _ = RunCompleteAllInOneOptimizationAsync(),
             capsule: true,
-            height: 38,
-            fontSize: 12.5));
+            height: 36,
+            fontSize: 12);
+        optAllBtn.Margin = new Thickness(0, 0, 6, 4);
+        topActs.Children.Add(optAllBtn);
 
-        // 2. Perfil Gamer (1 Clique: vai ao Modo Gamer e ativa desempenho máximo!)
         var gamerQuickBtn = MakeSecondaryButton(
             Engine.GamerModeActive ? "Modo Gamer: Ativo" : "Ativar Modo Gamer",
             ActivateGamerFromDashboard,
-            38, 12,
+            36, 11.5,
             iconKey: "gamepad",
             variant: Engine.GamerModeActive ? "success" : "danger");
-        gamerQuickBtn.Margin = new Thickness(7, 0, 0, 0);
+        gamerQuickBtn.Margin = new Thickness(0, 0, 6, 4);
         topActs.Children.Add(gamerQuickBtn);
 
-        // 3. Perfil Live / Stream (1 Clique: vai ao Modo Live e ativa Modo No Ar!)
         var liveQuickBtn = MakeSecondaryButton(
             LiveStreamEngine.LiveModeActive ? "Modo Live: No Ar" : "Ativar Modo Live",
             ActivateLiveFromDashboard,
-            38, 12,
+            36, 11.5,
             iconKey: "broadcast",
             variant: LiveStreamEngine.LiveModeActive ? "success" : "accent");
-        liveQuickBtn.Margin = new Thickness(7, 0, 0, 0);
+        liveQuickBtn.Margin = new Thickness(0, 0, 0, 4);
         topActs.Children.Add(liveQuickBtn);
 
         rightHead.Children.Add(topActs);
         rightHead.Children.Add(new TextBlock
         {
-            Text = "Escolha seu perfil: Otimização Geral (Tudo) • Gamer (FPS) • Live / Stream (No Ar)",
+            Text = "Perfis rápidos: Otimização Geral • Gamer (FPS) • Live / Stream",
             Foreground = _pal.TextMuted,
             FontSize = 10.5,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(0, 5, 2, 0)
+            HorizontalAlignment = IsCompactViewport ? HorizontalAlignment.Left : HorizontalAlignment.Right,
+            Margin = new Thickness(0, 3, 2, 0),
+            TextWrapping = TextWrapping.Wrap
         });
-        Grid.SetColumn(rightHead, 1);
-        headGrid.Children.Add(rightHead);
-        _body.Children.Add(headGrid);
+        PlaceInResponsiveSplit(headSplit, rightHead, 1);
+        _body.Children.Add(headSplit);
 
         _body.Children.Add(new Border { Height = 1, Background = _pal.Divider, Margin = new Thickness(0, 2, 0, 12) });
         _body.Children.Add(new TextBlock { Text = "Painel de Desempenho em Tempo Real (Hardware Telemetry)", Foreground = _pal.TextPrimary, FontSize = 15, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 10) });
@@ -119,9 +119,9 @@ public partial class MainWindow
         if (isLight) BuildLightDashboardCards();
         else BuildDarkDashboardCards();
 
-        // Middle Status Strips
-        var midGrid = new Grid { Margin = new Thickness(0, 12, 0, 10) };
-        for (int i = 0; i < 3; i++) midGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        // Middle Status Strips (Responsive 3 -> 2 -> 1)
+        var midGrid = MakeResponsiveUniformGrid(3, 2, 1);
+        midGrid.Margin = new Thickness(-4, 12, -4, 10);
 
         var ssdTxt = new TextBlock { Text = "Disco (C:): consultando…", Foreground = _pal.TextPrimary, FontSize = 12, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
         var ssdSub = new TextBlock { Text = "Espaço e unidades", Foreground = _pal.TextMuted, FontSize = 11 };
@@ -133,22 +133,18 @@ public partial class MainWindow
         var s1 = MakeCompactInfoStrip("disk", ssdTxt, isLight ? null : ssdSub, () => Navigate(AppPage.DiskOptimizer));
         var s2 = MakeCompactInfoStrip("pulse", freqTxt, isLight ? null : freqSub, () => Navigate(AppPage.EnergyCpu));
         var s3 = MakeCompactInfoStrip("cpu", procTxt, isLight ? null : procSub, () => Navigate(AppPage.Processes));
-        s1.Margin = new Thickness(0, 0, 6, 0); Grid.SetColumn(s1, 0);
-        s2.Margin = new Thickness(6, 0, 6, 0); Grid.SetColumn(s2, 1);
-        s3.Margin = new Thickness(6, 0, 0, 0); Grid.SetColumn(s3, 2);
+        s1.Margin = new Thickness(4); s2.Margin = new Thickness(4); s3.Margin = new Thickness(4);
         midGrid.Children.Add(s1); midGrid.Children.Add(s2); midGrid.Children.Add(s3);
         _body.Children.Add(midGrid);
 
-        // Bottom Quick Action Cards
-        var actGrid = new Grid();
-        for (int i = 0; i < 3; i++) actGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        // Bottom Quick Action Cards (Responsive 3 -> 2 -> 1)
+        var actGrid = MakeResponsiveUniformGrid(3, 2, 1);
+        actGrid.Margin = new Thickness(-4, 0, -4, 0);
 
-        var a1 = MakeQuickActionCard("apps", _pal.Accent, "Desinstalar Apps", "Remover programas e bloatware", "Abrir", () => Navigate(AppPage.UninstallApps));
-        var a2 = MakeQuickActionCard("rocket", _pal.Violet, "Gerenciador de Inicialização", "Segundo Plano ou Janela Aberta", "Gerenciar", () => Navigate(AppPage.Startup));
-        var a3 = MakeQuickActionCard("broadcast", _pal.Violet, "Modo Live / Stream", LiveStreamEngine.LiveModeActive ? "Modo No Ar Ativo" : "TikTok Studio, OBS & 1% Low", LiveStreamEngine.LiveModeActive ? "No Ar" : "Abrir", () => Navigate(AppPage.LiveStream));
-        a1.Margin = new Thickness(0, 0, 6, 0); Grid.SetColumn(a1, 0);
-        a2.Margin = new Thickness(6, 0, 6, 0); Grid.SetColumn(a2, 1);
-        a3.Margin = new Thickness(6, 0, 0, 0); Grid.SetColumn(a3, 2);
+        var a1 = MakeQuickActionCard("network", _pal.Accent, "Speedtest (Rede)", "Download, Upload, Ping & Jitter", "Medir", () => Navigate(AppPage.Speedtest));
+        var a2 = MakeQuickActionCard("gamepad", _pal.Violet, "Anti-Stutter Valorant", "MPO, AMD Shader, ISLC & Registro", "Abrir", () => { _gamingSubTab = 1; Navigate(AppPage.GamingMode); });
+        var a3 = MakeQuickActionCard("shield", _pal.Violet, "Windows Defender", "Exclusões de jogos e proteção", "Gerenciar", () => Navigate(AppPage.Defender));
+        a1.Margin = new Thickness(4); a2.Margin = new Thickness(4); a3.Margin = new Thickness(4);
         actGrid.Children.Add(a1); actGrid.Children.Add(a2); actGrid.Children.Add(a3);
         _body.Children.Add(actGrid);
 
@@ -458,18 +454,18 @@ public partial class MainWindow
     private void BuildDarkDashboardCards()
     {
         bool isGamer = _theme == AppTheme.Gamer;
-        var grid = new Grid();
-        for (int i = 0; i < 4; i++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var grid = MakeResponsiveUniformGrid(4, 2, 1);
+        grid.Margin = new Thickness(-4, 0, -4, 0);
 
         var cpuCard = MakeDarkTallCard("cpu", "CPU (Processador)", _pal.CpuGaugeGrad, isGamer ? ThemePalette.C("#FF3B5C") : ThemePalette.C("#F43F5E"), false, out var cpuGauge, out _, out var cpuSpark, out var cpuSub, out var cpuGuide);
         var ramCard = MakeDarkTallCard("ram", "Memória RAM", _pal.RamGaugeGrad, isGamer ? ThemePalette.C("#FF2A4B") : ThemePalette.C("#8B5CF6"), false, out var ramGauge, out _, out var ramSpark, out var ramSub, out var ramGuide);
         var gpuCard = MakeDarkTallCard("gpu", "Placa de Vídeo (GPU)", _pal.GpuGaugeGrad, isGamer ? ThemePalette.C("#FF4D6A") : ThemePalette.C("#EC4899"), false, out var gpuGauge, out _, out var gpuSpark, out var gpuSub, out var gpuGuide);
         var netCard = MakeDarkTallCard("network", "Rede & Latência", _pal.NetGaugeGrad, isGamer ? ThemePalette.C("#E11D48") : ThemePalette.C("#6366F1"), true, out _, out var netSpeedo, out var netSpark, out var netSub, out var netGuide);
 
-        cpuCard.Margin = new Thickness(0, 0, 6, 0); Grid.SetColumn(cpuCard, 0);
-        ramCard.Margin = new Thickness(4, 0, 4, 0); Grid.SetColumn(ramCard, 1);
-        gpuCard.Margin = new Thickness(4, 0, 4, 0); Grid.SetColumn(gpuCard, 2);
-        netCard.Margin = new Thickness(6, 0, 0, 0); Grid.SetColumn(netCard, 3);
+        cpuCard.Margin = new Thickness(4);
+        ramCard.Margin = new Thickness(4);
+        gpuCard.Margin = new Thickness(4);
+        netCard.Margin = new Thickness(4);
 
         grid.Children.Add(cpuCard); grid.Children.Add(ramCard); grid.Children.Add(gpuCard); grid.Children.Add(netCard);
         _body.Children.Add(grid);
@@ -574,29 +570,38 @@ public partial class MainWindow
     }
 
     // =========================================================================
-    // 2. COMPLETE GAMING MODE HUB (TELEMETRY + OPTIMIZERS + CATEGORIZED GAME PROFILE MANAGER!)
+    // 2. COMPLETE GAMING MODE HUB v9.0 (RESPONSIVE + ANTI-STUTTER & REGISTRO PRO!)
     // =========================================================================
+    private int _gamingSubTab = 0; // 0 = Painel Gamer, 1 = Anti-Stutter & Registro Pro, 2 = Biblioteca de Jogos
     private string _selectedGameCategory = "Todos";
     private GameProfile _editingGameProfile;
 
-    private void BuildGamingModePage()
+    private async void BuildGamingModePage()
     {
+        int gen = _generation;
         bool active = Engine.GamerModeActive || _snap.Power.IsGamerBoostFullyActive;
 
-        // Header Row
-        var headGrid = new Grid { Margin = new Thickness(0, 0, 0, 10) };
-        headGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        headGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        // Responsive Header Row (NEVER clips "Desativar e Restaurar" or subtitle on smaller windows!)
+        var headSplit = MakeResponsiveSplitGrid(68, 32);
+        headSplit.Margin = new Thickness(0, 0, 0, 10);
 
         var leftHead = new StackPanel();
         var titleRow = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        titleRow.Children.Add(new TextBlock { Text = "Modo Gamer: Desempenho Extremo", Foreground = _pal.TextPrimary, FontSize = 22, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 10, 2) });
+        titleRow.Children.Add(new TextBlock
+        {
+            Text = "Modo Gamer: Desempenho Extremo",
+            Foreground = _pal.TextPrimary,
+            FontSize = IsCompactViewport ? 19 : 21.5,
+            FontWeight = FontWeights.Bold,
+            Margin = new Thickness(0, 0, 10, 2),
+            TextWrapping = TextWrapping.Wrap
+        });
 
         var badgeInner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         badgeInner.Children.Add(VectorIcons.Create("flame", _pal.Accent, 12, filled: true));
         badgeInner.Children.Add(new TextBlock
         {
-            Text = active ? "MODO GAMER ATIVO — TEMA VERMELHO GLOBAL" : "MODO GAMER PRONTO — DESEMPENHO MÁXIMO",
+            Text = active ? "MODO GAMER ATIVO" : "MODO GAMER PRONTO",
             Foreground = _pal.StatusPillFg,
             FontSize = 10.5,
             FontWeight = FontWeights.Bold,
@@ -613,44 +618,81 @@ public partial class MainWindow
             Child = badgeInner
         });
         leftHead.Children.Add(titleRow);
-        leftHead.Children.Add(new TextBlock { Text = "CPU deslimitado, Turbo Agressivo, EcoQoS em fundo e biblioteca de jogos com perfis salvos por categoria", Foreground = _pal.TextMuted, FontSize = 12, Margin = new Thickness(0, 2, 0, 0) });
-        headGrid.Children.Add(leftHead);
+        leftHead.Children.Add(new TextBlock
+        {
+            Text = "CPU deslimitado (PROCTHROTTLEMIN=5% anti-stutter), Turbo Agressivo, ISLC/Timer 0.50ms, Anti-Stutter Valorant e biblioteca de jogos.",
+            Foreground = _pal.TextMuted,
+            FontSize = 11.5,
+            Margin = new Thickness(0, 3, 0, 0),
+            TextWrapping = TextWrapping.Wrap
+        });
+        PlaceInResponsiveSplit(headSplit, leftHead, 0);
 
-        var rightHead = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        rightHead.Children.Add(MakePrimaryButton(active ? "check" : "flame", active ? "Desativar e Restaurar" : "Otimizar para Jogo (1-Click)", () => ToggleGamerExtremeMode(!active), capsule: true, height: 40, fontSize: 13.5));
-        Grid.SetColumn(rightHead, 1);
-        headGrid.Children.Add(rightHead);
-        _body.Children.Add(headGrid);
-        _body.Children.Add(new Border { Height = 1, Background = _pal.Divider, Margin = new Thickness(0, 2, 0, 10) });
+        var rightHead = new StackPanel { HorizontalAlignment = IsCompactViewport ? HorizontalAlignment.Left : HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        rightHead.Children.Add(MakePrimaryButton(active ? "check" : "flame", active ? "Desativar e Restaurar" : "Otimizar para Jogo (1-Click)", () => ToggleGamerExtremeMode(!active), capsule: true, height: 38, fontSize: 12.5));
+        PlaceInResponsiveSplit(headSplit, rightHead, 1);
+        _body.Children.Add(headSplit);
 
-        // Section 1: Hardware Telemetry (CPU, GPU, RAM, Rede)
+        // 3-Tab Sub-Navigation Strip (Painel Gamer | Anti-Stutter & Registro Pro | Biblioteca de Jogos)
+        var subTabGrid = MakeResponsiveUniformGrid(3, 3, 1);
+        subTabGrid.Margin = new Thickness(-4, 0, -4, 12);
+        var gTabs = new[]
+        {
+            (0, "gamepad", "Painel Gamer & Hardware"),
+            (1, "zap",     "Anti-Stutter (Valorant) & Registro"),
+            (2, "apps",    "Biblioteca & Perfis (.cfg)")
+        };
+        foreach (var gt in gTabs)
+        {
+            int idx = gt.Item1;
+            bool sel = _gamingSubTab == idx;
+            UIElement tb = sel
+                ? MakePrimaryButton(gt.Item2, gt.Item3, () => { _gamingSubTab = idx; BuildShellAndDraw(); }, capsule: false, height: 35, fontSize: 12)
+                : MakeSecondaryButton(gt.Item3, () => { _gamingSubTab = idx; BuildShellAndDraw(); }, 35, 12, iconKey: gt.Item2);
+            if (tb is FrameworkElement fe) fe.Margin = new Thickness(4, 2, 4, 2);
+            subTabGrid.Children.Add(tb);
+        }
+        _body.Children.Add(subTabGrid);
+
+        if (_gamingSubTab == 1)
+        {
+            await BuildAntiStutterSubTabAsync(gen);
+            return;
+        }
+        if (_gamingSubTab == 2)
+        {
+            BuildGameLibrarySection();
+            return;
+        }
+
+        // Section 1: Hardware Telemetry (RESPONSIVE 4 -> 2 -> 1 — NEVER clips 4th card!)
         _body.Children.Add(new TextBlock { Text = "Monitoramento de Hardware Gamer em Tempo Real", Foreground = _pal.TextPrimary, FontSize = 14, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 8) });
-        var hwGrid = new Grid();
-        for (int i = 0; i < 4; i++) hwGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var hwGrid = MakeResponsiveUniformGrid(4, 2, 1);
+        hwGrid.Margin = new Thickness(-4, 0, -4, 0);
 
         var cpuCard = MakeGamerHwCard("cpu", "CPU (Processador)", false, out var cpuTach, out var cpuSpark, out var cpuMain, out var cpuSub, out var cpuGuide);
         var gpuCard = MakeGamerHwCard("gpu", "GPU (Placa de Vídeo)", false, out var gpuTach, out var gpuSpark, out var gpuMain, out var gpuSub, out var gpuGuide);
         var ramCard = MakeGamerHwCard("ram", "Memória RAM", false, out var ramTach, out var ramSpark, out var ramMain, out var ramSub, out var ramGuide);
         var netCard = MakeGamerHwCard("network", "Rede & Ping (Latência)", true, out var netTach, out var netSpark, out var netMain, out var netSub, out var netGuide);
 
-        cpuCard.Margin = new Thickness(0, 0, 5, 0); Grid.SetColumn(cpuCard, 0);
-        gpuCard.Margin = new Thickness(5, 0, 5, 0); Grid.SetColumn(gpuCard, 1);
-        ramCard.Margin = new Thickness(5, 0, 5, 0); Grid.SetColumn(ramCard, 2);
-        netCard.Margin = new Thickness(5, 0, 0, 0); Grid.SetColumn(netCard, 3);
+        cpuCard.Margin = new Thickness(4);
+        gpuCard.Margin = new Thickness(4);
+        ramCard.Margin = new Thickness(4);
+        netCard.Margin = new Thickness(4);
         hwGrid.Children.Add(cpuCard); hwGrid.Children.Add(gpuCard); hwGrid.Children.Add(ramCard); hwGrid.Children.Add(netCard);
         _body.Children.Add(hwGrid);
 
-        // Section 2: Gaming Specific Optimizations
-        _body.Children.Add(new TextBlock { Text = "Gaming Specific Optimizations", Foreground = _pal.TextPrimary, FontSize = 14, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 11, 0, 7) });
-        var optGrid = new Grid();
-        for (int i = 0; i < 4; i++) optGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        // Section 2: Gaming Specific Optimizations (RESPONSIVE 4 -> 2 -> 1 — ZERO truncated titles!)
+        _body.Children.Add(new TextBlock { Text = "Otimizações Rápidas para Jogos", Foreground = _pal.TextPrimary, FontSize = 14, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 11, 0, 7) });
+        var optGrid = MakeResponsiveUniformGrid(4, 2, 1);
+        optGrid.Margin = new Thickness(-4, 0, -4, 0);
 
-        var opt1 = MakeGamerOptToggleCard("cpu", "CPU Boost Máximo", "100% núcleos + Turbo Agressivo + Clock livre", _snap.Power.IsGamerBoostFullyActive, on => ToggleGamerExtremeMode(on));
-        var opt2 = MakeGamerOptToggleCard("silence", "Supressão EcoQoS", Engine.SilencedBackgroundCount > 0 ? $"{Engine.SilencedBackgroundCount} apps de fundo em EcoQoS" : "Silencia apps de fundo em Modo Eficiência", Engine.SilencedBackgroundCount > 0, on =>
+        var opt1 = MakeGamerOptToggleCard("cpu", "CPU Boost Anti-Stutter", "100% núcleos + PROCTHROTTLEMIN=5% + Turbo", _snap.Power.IsGamerBoostFullyActive, on => ToggleGamerExtremeMode(on));
+        var opt2 = MakeGamerOptToggleCard("silence", "Supressão EcoQoS", Engine.SilencedBackgroundCount > 0 ? $"{Engine.SilencedBackgroundCount} apps em EcoQoS (jogos protegidos)" : "Silencia apps de fundo (preserva Valorant/Riot)", Engine.SilencedBackgroundCount > 0, on =>
         {
-            if (on) { int n = ProcessManager.SilenceBackgroundAppsForGaming(new HashSet<int> { Process.GetCurrentProcess().Id }); Notify($"{n} app(s) de fundo colocados em EcoQoS."); }
+            if (on) { int n = ProcessManager.SilenceBackgroundAppsForGaming(new HashSet<int> { Process.GetCurrentProcess().Id }); Notify($"{n} app(s) de fundo colocados em EcoQoS (jogos e anti-cheat blindados)."); }
             else { int r = ProcessManager.RestoreAllModifiedProcesses(); Notify($"{r} processo(s) restaurados."); }
-            BuildShellAndDraw();
+            BuildShellAndDraw(preserveScroll: true);
         });
         string dnsShort = string.IsNullOrEmpty(_snap.ActiveDnsServers) ? "Automático (DHCP)" : _snap.ActiveDnsServers.Contains("1.1.1.1") ? "Cloudflare (1.1.1.1)" : _snap.ActiveDnsServers.Contains("8.8.8.8") ? "Google (8.8.8.8)" : "Provedor / IPv6";
         var opt3 = MakeGamerOptToggleCard("network", "Latência de Rede (DNS)", $"DNS: {dnsShort}", _snap.ActiveDnsServers != null && _snap.ActiveDnsServers.Contains("1.1.1.1"), on =>
@@ -660,106 +702,25 @@ public partial class MainWindow
             if (AskConfirm(on ? $"Aplicar DNS Cloudflare (1.1.1.1) em '{_snap.ActiveAdapterName}'?" : $"Restaurar DHCP em '{_snap.ActiveAdapterName}'?"))
                 RunSingleTask("DNS Gamer", () => Engine.Change("dns:" + _snap.ActiveAdapterName, target, "DNS " + target + " (" + _snap.ActiveAdapterName + ")"));
         });
-        var opt4 = MakeGamerOptActionCard("ram", "Otimizar RAM", "Reduz working set ocioso de fundo", "Executar", () =>
+        var islcSt = IslcTimerEngine.GetStatus();
+        var opt4 = MakeGamerOptActionCard("zap", "Anti-Stutter & ISLC", islcSt.MonitorRunning ? $"Timer ativo: {islcSt.CurrentTimerMs:0.00} ms" : "Resolver microtravamentos no Valorant", "Abrir", () =>
         {
-            var (cnt, mb) = ProcessManager.TrimIdleUserWorkingSets(new HashSet<int> { Process.GetCurrentProcess().Id });
-            Notify($"Concluído: {cnt} app(s) ajustados (~{mb:F1} MB liberados).");
-            _ = SampleTelemetryAsync();
+            _gamingSubTab = 1;
+            BuildShellAndDraw();
         });
-        opt1.Margin = new Thickness(0, 0, 5, 0); Grid.SetColumn(opt1, 0);
-        opt2.Margin = new Thickness(5, 0, 5, 0); Grid.SetColumn(opt2, 1);
-        opt3.Margin = new Thickness(5, 0, 5, 0); Grid.SetColumn(opt3, 2);
-        opt4.Margin = new Thickness(5, 0, 0, 0); Grid.SetColumn(opt4, 3);
+        opt1.Margin = new Thickness(4); opt2.Margin = new Thickness(4); opt3.Margin = new Thickness(4); opt4.Margin = new Thickness(4);
         optGrid.Children.Add(opt1); optGrid.Children.Add(opt2); optGrid.Children.Add(opt3); optGrid.Children.Add(opt4);
         _body.Children.Add(optGrid);
 
-        // Section 3: CATEGORIZED GAME LIBRARY & PER-GAME PROFILE FILE MANAGER!
-        var libHeader = new Grid { Margin = new Thickness(0, 12, 0, 8) };
-        libHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        libHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var libTitle = new StackPanel();
-        libTitle.Children.Add(new TextBlock { Text = "Launcher Rápido & Biblioteca de Perfis por Categoria", Foreground = _pal.TextPrimary, FontSize = 14, FontWeight = FontWeights.Bold });
-        libTitle.Children.Add(new TextBlock { Text = "Perfis salvos em arquivos individuais (%LOCALAPPDATA%\\IgnitePro7\\gaming\\profiles)", Foreground = _pal.TextMuted, FontSize = 10.5 });
-        libHeader.Children.Add(libTitle);
-
-        var libActions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        libActions.Children.Add(MakeSecondaryButton("Escanear Jogos", () =>
-        {
-            var found = GameProfileManager.ScanInstalledGamesReadOnly();
-            if (found.Count == 0) { Notify("Nenhum novo jogo detectado automaticamente nas pastas padrão (Steam/Epic/Riot). Use '+ Adicionar Jogo' para escolher manualmente qualquer .exe."); return; }
-            if (AskConfirm($"Foram detectados {found.Count} jogo(s):\n" + string.Join("\n", found.Take(8).Select(g => $"• {g.Name} ({g.Category})")) + "\n\nImportar para sua biblioteca de perfis?"))
-            {
-                foreach (var g in found) GameProfileManager.SaveProfile(g);
-                BuildShellAndDraw();
-            }
-        }, 28, 11, iconKey: "search", variant: "accent"));
-        var newCatBtn = MakeSecondaryButton("Categoria", PromptAddGameCategory, 28, 11, iconKey: "plus");
-        newCatBtn.Margin = new Thickness(6, 0, 0, 0);
-        libActions.Children.Add(newCatBtn);
-        var addExeBtn = MakePrimaryButton("plus", "Adicionar Jogo", () => AddNewGameExe(), capsule: true, height: 28, fontSize: 11);
-        addExeBtn.Margin = new Thickness(6, 0, 0, 0);
-        libActions.Children.Add(addExeBtn);
-        Grid.SetColumn(libActions, 1);
-        libHeader.Children.Add(libActions);
-        _body.Children.Add(libHeader);
-
-        // Category Filter Pills Bar
-        var categories = GameProfileManager.LoadCategories();
-        var allProfiles = GameProfileManager.LoadAllProfiles();
-        var catBar = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
-        foreach (var cat in new[] { "Todos" }.Concat(categories))
-        {
-            string c = cat;
-            int cnt = c == "Todos" ? allProfiles.Count : allProfiles.Count(p => string.Equals(p.Category, c, StringComparison.OrdinalIgnoreCase));
-            var btn = string.Equals(_selectedGameCategory, c, StringComparison.OrdinalIgnoreCase)
-                ? MakePrimaryButton(null, $"{c} ({cnt})", () => { _selectedGameCategory = c; BuildShellAndDraw(); }, capsule: true, height: 26, fontSize: 11)
-                : MakeSecondaryButton($"{c} ({cnt})", () => { _selectedGameCategory = c; BuildShellAndDraw(); }, height: 26, fontSize: 11);
-            btn.Margin = new Thickness(0, 0, 6, 4);
-            catBar.Children.Add(btn);
-        }
-        _body.Children.Add(catBar);
-
-        // Filtered Game Tiles Grid (3 columns) + Optional Inline Profile Editor Panel!
-        var visibleGames = _selectedGameCategory == "Todos"
-            ? allProfiles
-            : allProfiles.Where(p => string.Equals(p.Category, _selectedGameCategory, StringComparison.OrdinalIgnoreCase)).ToList();
-
-        if (visibleGames.Count == 0)
-        {
-            var emptyRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            emptyRow.Children.Add(VectorIcons.Create("plus", _pal.TextMuted, 14));
-            emptyRow.Children.Add(new TextBlock { Text = $"Nenhum jogo na categoria '{_selectedGameCategory}'. Clique em 'Adicionar Jogo' ou 'Escanear Jogos'.", Foreground = _pal.TextSecondary, FontSize = 12, Margin = new Thickness(8, 0, 0, 0) });
-            var emptyCard = MakeCard(emptyRow, new Thickness(14, 18, 14, 18), 10);
-            emptyCard.Cursor = System.Windows.Input.Cursors.Hand;
-            emptyCard.MouseLeftButtonUp += (s, e) => AddNewGameExe();
-            _body.Children.Add(emptyCard);
-        }
-        else
-        {
-            var ug = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3 };
-            foreach (var gp in visibleGames)
-            {
-                var tile = MakeGameProfileTile(gp);
-                tile.Margin = new Thickness(0, 0, 8, 8);
-                ug.Children.Add(tile);
-            }
-            _body.Children.Add(ug);
-        }
-
-        // Inline Per-Game Profile Editor Card (when user clicks "Perfil" on any game!)
-        if (_editingGameProfile != null)
-        {
-            _body.Children.Add(BuildInlineGameProfileEditor(_editingGameProfile, categories));
-        }
+        BuildGameLibrarySection();
 
         // Telemetry refresh callback
         _refreshCallbacks.Add(() =>
         {
             cpuTach(_snap.CpuUsagePercent);
             cpuMain.Text = $"{Percent(_snap.CpuUsagePercent)} | {FormatGhz(_snap.CpuLiveClockMhz)}" + (_snap.IsBoostActive ? " (Boost Ativo)" : "");
-            cpuSub.Text = $"Base: {FormatGhz(_snap.CpuBaseClockMhz)} • {_snap.LogicalProcessors} Threads • {_snap.Power.ActiveSchemeName}";
-            cpuGuide.Text = _snap.Power.IsGamerBoostFullyActive ? "CPU deslimitado (PROCFREQMAX=0), 100% núcleos e Turbo Agressivo." : "Ative Otimizar para Jogo para liberar 100% núcleos e Turbo Agressivo.";
+            cpuSub.Text = $"Base: {FormatGhz(_snap.CpuBaseClockMhz)} • {_snap.LogicalProcessors} Threads";
+            cpuGuide.Text = _snap.Power.IsGamerBoostFullyActive ? "Plano Ignite v9 ativo (100% núcleos + 5% min anti-stutter)." : "Ative Otimizar para Jogo para liberar boost com baixa latência.";
             if (_history.TryGetValue("CPU", out var hCpu)) cpuSpark(hCpu, 100);
 
             gpuTach(_snap.GpuUsagePercent);
@@ -772,16 +733,99 @@ public partial class MainWindow
             ramTach(_snap.RamUsagePercent);
             ramMain.Text = $"{Percent(_snap.RamUsagePercent)} | {_snap.RamUsedGb:F1} / {_snap.RamTotalGb:F0} GB";
             ramSub.Text = $"Disponível: {_snap.RamAvailableGb:F1} GB • Standby: {(double.IsNaN(_snap.RamStandbyGb) ? "N/D" : _snap.RamStandbyGb.ToString("F1") + " GB")}";
-            ramGuide.Text = _snap.RamUsagePercent > 82 ? "RAM acima de 82%. Feche navegadores pesados antes de jogar." : "Memória livre adequada para jogos sem paginação excessiva.";
+            ramGuide.Text = _snap.RamUsagePercent > 82 ? "RAM acima de 82%. Use o ISLC Nativo para manter folga." : "Use o ISLC Nativo (0.50ms) na aba Memory & ISLC.";
             if (_history.TryGetValue("RAM", out var hRam)) ramSpark(hRam, 100);
 
             double pingPct = double.IsNaN(_snap.PingMs) ? 10 : Math.Min(100, _snap.PingMs * 1.15);
             netTach(pingPct);
             netMain.Text = double.IsNaN(_snap.PingMs) ? "Ping: indisponível" : $"Ping: {_snap.PingMs:0} ms • Jitter: {(double.IsNaN(_snap.JitterMs) ? "0" : _snap.JitterMs.ToString("0"))} ms";
             netSub.Text = $"Destino: {_snap.PingTarget} • Perda: {(double.IsNaN(_snap.PacketLossPercent) ? "0" : _snap.PacketLossPercent.ToString("0"))}%";
-            netGuide.Text = "Monitoramento real ICMP. Alteração de DNS é 100% reversível.";
+            netGuide.Text = "Monitoramento ICMP • Use Speedtest para medir Bufferbloat.";
             if (_history.TryGetValue("NET_PING", out var hNet)) netSpark(hNet, Math.Max(30, hNet.Count > 0 ? hNet.Max() * 1.3 : 50));
         });
+    }
+
+    private void BuildGameLibrarySection()
+    {
+        var libHeader = MakeResponsiveSplitGrid(56, 44);
+        libHeader.Margin = new Thickness(0, 12, 0, 8);
+
+        var libTitle = new StackPanel();
+        libTitle.Children.Add(new TextBlock { Text = "Launcher Rápido & Biblioteca de Perfis por Categoria", Foreground = _pal.TextPrimary, FontSize = 14, FontWeight = FontWeights.Bold, TextWrapping = TextWrapping.Wrap });
+        libTitle.Children.Add(new TextBlock { Text = "Perfis salvos em %LOCALAPPDATA%\\IgnitePro7\\gaming\\profiles", Foreground = _pal.TextMuted, FontSize = 10.5, TextWrapping = TextWrapping.Wrap });
+        PlaceInResponsiveSplit(libHeader, libTitle, 0);
+
+        var libActions = new WrapPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = IsCompactViewport ? HorizontalAlignment.Left : HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        var scanBtn = MakeSecondaryButton("Escanear Jogos", () =>
+        {
+            var found = GameProfileManager.ScanInstalledGamesReadOnly();
+            if (found.Count == 0) { Notify("Nenhum novo jogo detectado automaticamente nas pastas padrão (Steam/Epic/Riot). Use '+ Adicionar Jogo' para escolher manualmente qualquer .exe."); return; }
+            if (AskConfirm($"Foram detectados {found.Count} jogo(s):\n" + string.Join("\n", found.Take(8).Select(g => $"• {g.Name} ({g.Category})")) + "\n\nImportar para sua biblioteca de perfis?"))
+            {
+                foreach (var g in found) GameProfileManager.SaveProfile(g);
+                BuildShellAndDraw(preserveScroll: true);
+            }
+        }, 28, 11, iconKey: "search", variant: "accent");
+        scanBtn.Margin = new Thickness(0, 2, 6, 2);
+        libActions.Children.Add(scanBtn);
+
+        var newCatBtn = MakeSecondaryButton("Categoria", PromptAddGameCategory, 28, 11, iconKey: "plus");
+        newCatBtn.Margin = new Thickness(0, 2, 6, 2);
+        libActions.Children.Add(newCatBtn);
+
+        var addExeBtn = MakePrimaryButton("plus", "Adicionar Jogo", () => AddNewGameExe(), capsule: true, height: 28, fontSize: 11);
+        addExeBtn.Margin = new Thickness(0, 2, 0, 2);
+        libActions.Children.Add(addExeBtn);
+        PlaceInResponsiveSplit(libHeader, libActions, 1);
+        _body.Children.Add(libHeader);
+
+        // Category Filter Pills Bar
+        var categories = GameProfileManager.LoadCategories();
+        var allProfiles = GameProfileManager.LoadAllProfiles();
+        var catBar = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+        foreach (var cat in new[] { "Todos" }.Concat(categories))
+        {
+            string c = cat;
+            int cnt = c == "Todos" ? allProfiles.Count : allProfiles.Count(p => string.Equals(p.Category, c, StringComparison.OrdinalIgnoreCase));
+            var btn = string.Equals(_selectedGameCategory, c, StringComparison.OrdinalIgnoreCase)
+                ? MakePrimaryButton(null, $"{c} ({cnt})", () => { _selectedGameCategory = c; BuildShellAndDraw(preserveScroll: true); }, capsule: true, height: 26, fontSize: 11)
+                : MakeSecondaryButton($"{c} ({cnt})", () => { _selectedGameCategory = c; BuildShellAndDraw(preserveScroll: true); }, height: 26, fontSize: 11);
+            btn.Margin = new Thickness(0, 0, 6, 4);
+            catBar.Children.Add(btn);
+        }
+        _body.Children.Add(catBar);
+
+        var visibleGames = _selectedGameCategory == "Todos"
+            ? allProfiles
+            : allProfiles.Where(p => string.Equals(p.Category, _selectedGameCategory, StringComparison.OrdinalIgnoreCase)).ToList();
+
+        if (visibleGames.Count == 0)
+        {
+            var emptyRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            emptyRow.Children.Add(VectorIcons.Create("plus", _pal.TextMuted, 14));
+            emptyRow.Children.Add(new TextBlock { Text = $"Nenhum jogo na categoria '{_selectedGameCategory}'. Clique em 'Adicionar Jogo' ou 'Escanear Jogos'.", Foreground = _pal.TextSecondary, FontSize = 12, Margin = new Thickness(8, 0, 0, 0), TextWrapping = TextWrapping.Wrap });
+            var emptyCard = MakeCard(emptyRow, new Thickness(14, 18, 14, 18), 10);
+            emptyCard.Cursor = System.Windows.Input.Cursors.Hand;
+            emptyCard.MouseLeftButtonUp += (s, e) => AddNewGameExe();
+            _body.Children.Add(emptyCard);
+        }
+        else
+        {
+            var ug = MakeResponsiveUniformGrid(3, 2, 1);
+            ug.Margin = new Thickness(-4, 0, -4, 0);
+            foreach (var gp in visibleGames)
+            {
+                var tile = MakeGameProfileTile(gp);
+                tile.Margin = new Thickness(4);
+                ug.Children.Add(tile);
+            }
+            _body.Children.Add(ug);
+        }
+
+        if (_editingGameProfile != null)
+        {
+            _body.Children.Add(BuildInlineGameProfileEditor(_editingGameProfile, categories));
+        }
     }
 
     private void AddNewGameExe()

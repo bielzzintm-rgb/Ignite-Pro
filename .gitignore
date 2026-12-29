@@ -7,3 +7,4 @@ obj/
 *.log
 .vs/
 capturas_reais*/
+SHA256.txt

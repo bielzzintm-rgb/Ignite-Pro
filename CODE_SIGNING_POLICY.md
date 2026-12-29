@@ -19,8 +19,8 @@ Free code signing provided by [SignPath.io](https://signpath.io/), certificate b
 
 ## Build Provenance & Signing Workflow
 
-- **No local builds are ever signed.** Every signed binary (`IgnitePro.exe` and `IgnitePro-7.0-Preview3-Setup-x64.exe`) is compiled reproducibly (`<Deterministic>true</Deterministic>`, no PDB symbols) exclusively on official **GitHub-hosted Windows runners** (`windows-latest`) via [`.github/workflows/build-and-sign.yml`](.github/workflows/build-and-sign.yml).
-- Every CI build executes the automated verification test suite (`tests/Checks.csproj`, 55/55 security, rollback, and integrity checks) before producing artifacts.
+- **No local builds are ever signed.** Every signed binary (`IgnitePro.exe` and `IgnitePro-9.0-Setup-x64.exe`) is compiled reproducibly (`<Deterministic>true</Deterministic>`, no PDB symbols) exclusively on official **GitHub-hosted Windows runners** (`windows-latest`) via [`.github/workflows/build-and-sign.yml`](.github/workflows/build-and-sign.yml).
+- Every CI build executes the automated verification test suite (`tests/Checks.csproj`, 90+ security, rollback, and integrity checks) before producing artifacts.
 - Signing requests are submitted exclusively via the official `signpath/github-action-submit-signing-request` action and verified against GitHub Actions build provenance.
 - Final signed binaries and their regenerated `SHA256.txt` are published directly to official GitHub Releases.
 

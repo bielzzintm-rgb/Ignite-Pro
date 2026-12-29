@@ -57,8 +57,10 @@ public class SoftwareInstallProgressWindow : Window
     private TextBox _dirPathBox;
     private Button _browseDirBtn;
     private Button _skipItemBtn;
+    private Button _installAllDefaultBtn;
     private Button _confirmDirBtn;
     private TaskCompletionSource<string> _pendingDirChoice;
+    private bool _autoUseDefaultForRemaining;
 
     // Queue + Live Terminal Output
     private StackPanel _listHost;
@@ -84,7 +86,7 @@ public class SoftwareInstallProgressWindow : Window
             })
             .ToList();
 
-        Title = "Ignite Pro 8.0 • Instalador de Programas & Drivers";
+        Title = "Ignite Pro 9.0 • Instalador de Programas & Drivers";
         Width = 710;
         Height = 620;
         WindowStartupLocation = owner != null && owner.IsVisible ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen;
@@ -283,16 +285,29 @@ public class SoftwareInstallProgressWindow : Window
         pathRow.Children.Add(_browseDirBtn);
         dirSp.Children.Add(pathRow);
 
-        var dirBtns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var dirBtns = new WrapPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         _skipItemBtn = MakeSecondaryPillBtn("Pular Este", () => _pendingDirChoice?.TrySetResult(null));
-        _skipItemBtn.Margin = new Thickness(0, 0, 8, 0);
+        _skipItemBtn.Margin = new Thickness(0, 0, 8, 4);
         dirBtns.Children.Add(_skipItemBtn);
+
+        if (_rows.Count > 1)
+        {
+            _installAllDefaultBtn = MakeSecondaryPillBtn("Instalar Todos no Padrão", () =>
+            {
+                _autoUseDefaultForRemaining = true;
+                string chosen = (_dirPathBox.Text ?? "").Trim();
+                _pendingDirChoice?.TrySetResult(string.IsNullOrWhiteSpace(chosen) ? "" : chosen);
+            });
+            _installAllDefaultBtn.Margin = new Thickness(0, 0, 8, 4);
+            dirBtns.Children.Add(_installAllDefaultBtn);
+        }
 
         _confirmDirBtn = MakePrimaryPillBtn("Instalar Neste Local", () =>
         {
             string chosen = (_dirPathBox.Text ?? "").Trim();
             _pendingDirChoice?.TrySetResult(string.IsNullOrWhiteSpace(chosen) ? "" : chosen);
         });
+        _confirmDirBtn.Margin = new Thickness(0, 0, 0, 4);
         dirBtns.Children.Add(_confirmDirBtn);
         dirSp.Children.Add(dirBtns);
 
@@ -359,7 +374,7 @@ public class SoftwareInstallProgressWindow : Window
             FontFamily = new FontFamily("Consolas"),
             FontSize = 11,
             Padding = new Thickness(9, 7, 9, 7),
-            Text = "[Ignite Pro 8.0] Pronto para iniciar a instalação.\n"
+            Text = "[Ignite Pro 9.0] Pronto para iniciar a instalação.\n"
         };
         Grid.SetRow(_consoleBox, 1);
         conGrid.Children.Add(_consoleBox);
@@ -507,7 +522,7 @@ public class SoftwareInstallProgressWindow : Window
         _skipItemBtn.IsEnabled = false;
         _browseDirBtn.IsEnabled = false;
         _consoleBox.Text =
-            "[Ignite Pro 8.0] Destino escolhido: C:\\Program Files\\WinRAR\n" +
+            "[Ignite Pro 9.0] Destino escolhido: C:\\Program Files\\WinRAR\n" +
             "> winget install --exact --id \"RARLab.WinRAR\" --source winget --location \"C:\\Program Files\\WinRAR\" --silent\n" +
             "Encontrado WinRAR [RARLab.WinRAR] Versão 7.10\n" +
             "Baixando pacote oficial assinado pela RARLab…\n" +
@@ -580,6 +595,7 @@ public class SoftwareInstallProgressWindow : Window
         _browseDirBtn.IsEnabled = item.SupportsCustomLocation || item.IsDirectVendorInstaller;
         _confirmDirBtn.IsEnabled = true;
         _skipItemBtn.IsEnabled = true;
+        if (_installAllDefaultBtn != null) _installAllDefaultBtn.IsEnabled = true;
         RenderRows();
 
         _pendingDirChoice = new TaskCompletionSource<string>();
@@ -589,11 +605,14 @@ public class SoftwareInstallProgressWindow : Window
         _confirmDirBtn.IsEnabled = false;
         _skipItemBtn.IsEnabled = false;
         _browseDirBtn.IsEnabled = false;
+        if (_installAllDefaultBtn != null) _installAllDefaultBtn.IsEnabled = false;
         return chosen;
     }
 
     private async Task RunRealInstallAsync()
     {
+        // v9.0 Fix: Configure winget to use fast WinINet downloader (prevents 60s DeliveryOptimization 0x80D02002 stalls!)
+        SoftwareCatalogEngine.EnsureFastWingetDownloaderSetting();
         string wingetExe = SoftwareCatalogEngine.FindWingetExecutable();
         int done = 0;
 
@@ -609,8 +628,10 @@ public class SoftwareInstallProgressWindow : Window
             var row = _rows[i];
             var item = row.Item;
 
-            // Step 1: Always let user pick/confirm destination folder for THIS specific app!
-            string chosenDir = await PromptUserDirectoryForItemAsync(row, i);
+            // Step 1: Prompt destination folder unless user clicked "Instalar Todos no Padrão"
+            string chosenDir = _autoUseDefaultForRemaining
+                ? row.TargetDirectory
+                : await PromptUserDirectoryForItemAsync(row, i);
             if (_cts.IsCancellationRequested)
             {
                 row.Phase = "Cancelado";
@@ -685,18 +706,18 @@ public class SoftwareInstallProgressWindow : Window
                 string args = SoftwareCatalogEngine.BuildWingetInstallArgs(pkgId, customLoc);
                 AppendConsole($"> winget {args}");
 
-                var (rc, output) = await Task.Run(() => RunWingetInstallStreaming(wingetExe, args));
+                var (rc, output) = await Task.Run(() => RunWingetInstallStreaming(wingetExe, args, row, i));
 
-                // If a specific installer does not support --location, retry transparently with its default Windows folder!
+                // v9.0 Fix: Broad fallback when an installer rejects --location (covers ALL winget custom-location error codes!)
                 if (rc != 0 && !string.IsNullOrWhiteSpace(customLoc) &&
                     (output.IndexOf("location", StringComparison.OrdinalIgnoreCase) >= 0 ||
                      output.IndexOf("local", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                     rc == -1978335193 || rc == -1978335215))
+                     rc == -1978335193 || rc == -1978335215 || rc == -1978335165 || rc == -1978335212))
                 {
                     AppendConsole("[Aviso] Este instalador usa diretório padrão fixo do fabricante — executando no local padrão…");
                     string fallbackArgs = SoftwareCatalogEngine.BuildWingetInstallArgs(pkgId, null);
                     AppendConsole($"> winget {fallbackArgs}");
-                    (rc, output) = await Task.Run(() => RunWingetInstallStreaming(wingetExe, fallbackArgs));
+                    (rc, output) = await Task.Run(() => RunWingetInstallStreaming(wingetExe, fallbackArgs, row, i));
                 }
 
                 if (rc == 0)
@@ -882,7 +903,10 @@ public class SoftwareInstallProgressWindow : Window
         }
     }
 
-    private (int exitCode, string output) RunWingetInstallStreaming(string wingetExe, string args)
+    private static readonly Regex WingetDownloadProgressRegex =
+        new Regex(@"(\d+(?:[.,]\d+)?)\s*(KB|MB|GB)\s*/\s*(\d+(?:[.,]\d+)?)\s*(KB|MB|GB)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private (int exitCode, string output) RunWingetInstallStreaming(string wingetExe, string args, SoftwareInstallRowState row, int rowIndex)
     {
         var sb = new StringBuilder();
         try
@@ -898,31 +922,100 @@ public class SoftwareInstallProgressWindow : Window
             };
             using (var p = new Process { StartInfo = psi })
             {
-                p.OutputDataReceived += (s, e) =>
-                {
-                    if (!string.IsNullOrWhiteSpace(e.Data))
-                    {
-                        sb.AppendLine(e.Data);
-                        AppendConsole(e.Data);
-                    }
-                };
-                p.ErrorDataReceived += (s, e) =>
-                {
-                    if (!string.IsNullOrWhiteSpace(e.Data))
-                    {
-                        sb.AppendLine(e.Data);
-                        AppendConsole(e.Data);
-                    }
-                };
                 p.Start();
-                p.BeginOutputReadLine();
-                p.BeginErrorReadLine();
-                if (!p.WaitForExit(300000))
+                var sw = Stopwatch.StartNew();
+                var lastProgressUi = Stopwatch.StartNew();
+
+                // v9.0 Fix: Read char-by-char so winget's \r-only progress bars update LIVE instead of freezing the UI!
+                var outTask = Task.Run(() =>
                 {
-                    try { p.Kill(); } catch { }
-                    return (-2, "Tempo limite excedido.");
+                    var reader = p.StandardOutput;
+                    var buf = new char[256];
+                    var lineBuf = new StringBuilder();
+                    int n;
+                    while ((n = reader.Read(buf, 0, buf.Length)) > 0)
+                    {
+                        for (int k = 0; k < n; k++)
+                        {
+                            char c = buf[k];
+                            if (c == '\r' || c == '\n')
+                            {
+                                if (lineBuf.Length > 0)
+                                {
+                                    string segment = AnsiEscapeRegex.Replace(lineBuf.ToString(), "").Trim();
+                                    lineBuf.Clear();
+                                    if (string.IsNullOrWhiteSpace(segment)) continue;
+
+                                    var pm = WingetDownloadProgressRegex.Match(segment);
+                                    if (pm.Success)
+                                    {
+                                        if (lastProgressUi.ElapsedMilliseconds >= 250)
+                                        {
+                                            lastProgressUi.Restart();
+                                            string dlTxt = $"Baixando: {pm.Value} ({sw.Elapsed.TotalSeconds:0}s)…";
+                                            Dispatcher.BeginInvoke(new Action(() =>
+                                            {
+                                                row.Detail = dlTxt;
+                                                _progressBar.Value = Math.Min(rowIndex + 0.85, _progressBar.Value + 0.04);
+                                                RenderRows();
+                                            }));
+                                        }
+                                    }
+                                    else if (c == '\n')
+                                    {
+                                        sb.AppendLine(segment);
+                                        AppendConsole(segment);
+                                    }
+                                }
+                            }
+                            else
+                            {
+                                lineBuf.Append(c);
+                            }
+                        }
+                    }
+                    if (lineBuf.Length > 0)
+                    {
+                        string tail = AnsiEscapeRegex.Replace(lineBuf.ToString(), "").Trim();
+                        if (!string.IsNullOrWhiteSpace(tail)) { sb.AppendLine(tail); AppendConsole(tail); }
+                    }
+                });
+
+                var errTask = Task.Run(() =>
+                {
+                    string line;
+                    while ((line = p.StandardError.ReadLine()) != null)
+                    {
+                        if (!string.IsNullOrWhiteSpace(line)) { sb.AppendLine(line); AppendConsole(line); }
+                    }
+                });
+
+                // Live heartbeat while downloading/installing so user always knows it is active
+                while (!p.WaitForExit(1000))
+                {
+                    if (_cts.IsCancellationRequested)
+                    {
+                        try { p.Kill(); } catch { }
+                        return (-3, "Cancelado pelo usuário.");
+                    }
+                    if (sw.ElapsedMilliseconds > 300000)
+                    {
+                        try { p.Kill(); } catch { }
+                        return (-2, "Tempo limite excedido (5 min).");
+                    }
+                    if (lastProgressUi.ElapsedMilliseconds >= 2500)
+                    {
+                        lastProgressUi.Restart();
+                        string beat = $"Baixando / instalando pacote oficial… ({sw.Elapsed.TotalSeconds:0}s)";
+                        Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            row.Detail = beat;
+                            RenderRows();
+                        }));
+                    }
                 }
-                p.WaitForExit();
+
+                try { Task.WaitAll(new[] { outTask, errTask }, 4000); } catch { }
                 return (p.ExitCode, sb.ToString());
             }
         }

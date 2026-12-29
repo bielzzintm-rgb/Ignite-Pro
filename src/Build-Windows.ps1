@@ -1,10 +1,15 @@
 ﻿$ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
-# Locate dotnet CLI (system PATH or local _tools)
-$dotnet = (Get-Command dotnet -ErrorAction SilentlyContinue).Source
-if (-not $dotnet) { $dotnet = Join-Path $PSScriptRoot "..\..\_tools\dotnet\dotnet.exe" }
-if (-not (Test-Path $dotnet)) { throw "SDK .NET não encontrado. Instale o .NET 10 SDK." }
+# Locate dotnet CLI (prefer local _tools\dotnet if present, fallback to system PATH)
+$localDotnet = Join-Path $PSScriptRoot "..\..\_tools\dotnet\dotnet.exe"
+if (Test-Path $localDotnet) {
+    $dotnet = $localDotnet
+    $env:DOTNET_ROOT = Split-Path $localDotnet -Parent
+} else {
+    $dotnet = (Get-Command dotnet -ErrorAction SilentlyContinue).Source
+}
+if (-not $dotnet -or -not (Test-Path $dotnet)) { throw "SDK .NET não encontrado. Instale o .NET 10 SDK." }
 
 # Locate NSIS makensis.exe
 $nsisCandidates = @(
@@ -17,7 +22,7 @@ if (-not $makensis) { throw "NSIS 3 (makensis.exe) não encontrado." }
 
 Write-Host "[1/5] Limpando binários antigos..." -ForegroundColor Cyan
 Remove-Item -LiteralPath ".\IgnitePro.exe" -Force -ErrorAction SilentlyContinue
-Remove-Item -LiteralPath ".\IgnitePro-7.0-Preview3-Setup-x64.exe" -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath ".\IgnitePro-9.0-Setup-x64.exe" -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath ".\bin" -Recurse -Force -ErrorAction SilentlyContinue
 
 Write-Host "[2/5] Executando suíte de testes automatizados (.NET 10)..." -ForegroundColor Cyan
@@ -35,4 +40,4 @@ Write-Host "[4/5] Empacotando instalador NSIS 3 Unicode x64 (UTF-8)..." -Foregro
 if ($LASTEXITCODE -ne 0) { throw "Falha ao compilar instalador NSIS!" }
 
 Write-Host "[5/5] Verificando integridade SHA-256..." -ForegroundColor Cyan
-Get-FileHash .\IgnitePro.exe, .\IgnitePro-7.0-Preview3-Setup-x64.exe -Algorithm SHA256 | Format-Table Algorithm, Hash, Path -AutoSize
+Get-FileHash .\IgnitePro.exe, .\IgnitePro-9.0-Setup-x64.exe -Algorithm SHA256 | Format-Table Algorithm, Hash, Path -AutoSize

@@ -24,26 +24,21 @@ public partial class MainWindow
             MakePrimaryButton("startup", p.IsIgnitePlanActive ? "Restaurar Plano Original" : "Ativar Ignite Máximo",
                 () => ToggleGamerExtremeMode(!p.IsIgnitePlanActive), capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13)));
 
-        // Top Compact Hardware Banner Strip (4 KPI tiles inline)
-        var kpiGrid = new Grid { Margin = new Thickness(0, 0, 0, 12) };
-        for (int i = 0; i < 4; i++) kpiGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        // Top Compact Hardware Banner Strip (Responsive 4 -> 2 -> 2)
+        var kpiGrid = MakeResponsiveUniformGrid(4, 2, 2);
+        kpiGrid.Margin = new Thickness(-4, 0, -4, 12);
 
         var k1 = MakeMiniKpi("Plano Ativo", p.ActiveSchemeName, p.IsIgnitePlanActive ? "Desempenho Máximo" : "Padrão do Windows", p.IsIgnitePlanActive);
         var k2 = MakeMiniKpi("Clock Dinâmico", FormatGhz(_snap.CpuLiveClockMhz), $"Base: {FormatGhz(_snap.CpuBaseClockMhz)} • {(_snap.IsBoostActive ? "Boost Ativo" : "Nominal")}", _snap.IsBoostActive);
         var k3 = MakeMiniKpi("Topologia CPU", $"{_snap.PhysicalCores}C / {_snap.LogicalProcessors}T", _snap.IsHybridCpu ? "Híbrida (P+E)" : _snap.CpuName, false);
         var k4 = MakeMiniKpi("Alimentação", p.IsOnAcPower ? "Na Tomada (AC)" : $"Bateria ({p.BatteryPercent}%)", "Política DC preservada", false);
 
-        k1.Margin = new Thickness(0, 0, 6, 0); Grid.SetColumn(k1, 0);
-        k2.Margin = new Thickness(4, 0, 4, 0); Grid.SetColumn(k2, 1);
-        k3.Margin = new Thickness(4, 0, 4, 0); Grid.SetColumn(k3, 2);
-        k4.Margin = new Thickness(6, 0, 0, 0); Grid.SetColumn(k4, 3);
+        k1.Margin = new Thickness(4); k2.Margin = new Thickness(4); k3.Margin = new Thickness(4); k4.Margin = new Thickness(4);
         kpiGrid.Children.Add(k1); kpiGrid.Children.Add(k2); kpiGrid.Children.Add(k3); kpiGrid.Children.Add(k4);
         _body.Children.Add(kpiGrid);
 
-        // 2-Column Asymmetric Split: Left (56%) Live 12-Core Matrix | Right (44%) Power & Boost Control Rack
-        var split = new Grid();
-        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(56, GridUnitType.Star) });
-        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44, GridUnitType.Star) });
+        // Responsive 2-Column Split (stacks cleanly on compact windows!)
+        var split = MakeResponsiveSplitGrid(56, 44);
 
         // Left: Live Core Matrix
         var leftSp = new StackPanel();
@@ -60,9 +55,7 @@ public partial class MainWindow
         leftSp.Children.Add(coreMatrix);
 
         var leftCard = MakeCard(leftSp, new Thickness(13, 12, 13, 12));
-        leftCard.Margin = new Thickness(0, 0, 8, 0);
-        Grid.SetColumn(leftCard, 0);
-        split.Children.Add(leftCard);
+        PlaceInResponsiveSplit(split, leftCard, 0);
 
         // Right: Power Control Rack
         var rightSp = new StackPanel();
@@ -104,9 +97,7 @@ public partial class MainWindow
         rightSp.Children.Add(toolBtn);
 
         var rightCard = MakeCard(rightSp, new Thickness(13, 12, 13, 12));
-        rightCard.Margin = new Thickness(8, 0, 0, 0);
-        Grid.SetColumn(rightCard, 1);
-        split.Children.Add(rightCard);
+        PlaceInResponsiveSplit(split, rightCard, 1);
         _body.Children.Add(split);
 
         _body.Children.Add(MakeVisualGuideBox("O Ignite Pro usa a API nativa powrprof.dll e lê o boost real via % Processor Performance (mesmo quando o Gerenciador de Tarefas do Windows 11 congela no clock base).", true, forceMandatory: true));
@@ -264,8 +255,8 @@ public partial class MainWindow
         legend.Children.Add(MakeLegendDot(_pal.TrackBg, $"Livre Imediato: {free:F1} GB"));
         heroSp.Children.Add(legend);
 
-        var modeGrid = new Grid();
-        for (int i = 0; i < 3; i++) modeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var modeGrid = MakeResponsiveUniformGrid(3, 3, 1);
+        modeGrid.Margin = new Thickness(-3, 0, -3, 0);
 
         var m1 = MakeMemoryActionTile("Limpar Memória Completa", "Standby + Modified + Working Sets + Cache", "broom", true, runDeepMemoryClean);
         var m2 = MakeMemoryActionTile("Purgar Apenas Standby Cache", "Estilo ISLC • Elimina stuttering em jogos", "ram", false, () =>
@@ -282,17 +273,18 @@ public partial class MainWindow
         {
             var (cnt, mb) = ProcessManager.TrimIdleUserWorkingSets(new HashSet<int> { Process.GetCurrentProcess().Id });
             NotifySuccess($"Working Set reduzido em {cnt} app(s) (~{mb:F1} MB).", "Ignite Pro • Working Set");
-            BuildShellAndDraw();
+            BuildShellAndDraw(preserveScroll: true);
         });
-        m1.Margin = new Thickness(0, 0, 6, 0); Grid.SetColumn(m1, 0);
-        m2.Margin = new Thickness(3, 0, 3, 0); Grid.SetColumn(m2, 1);
-        m3.Margin = new Thickness(6, 0, 0, 0); Grid.SetColumn(m3, 2);
+        m1.Margin = new Thickness(3); m2.Margin = new Thickness(3); m3.Margin = new Thickness(3);
         modeGrid.Children.Add(m1); modeGrid.Children.Add(m2); modeGrid.Children.Add(m3);
         heroSp.Children.Add(modeGrid);
 
         var heroCard = MakeCard(heroSp, new Thickness(16, 14, 16, 14));
         heroCard.Margin = new Thickness(0, 0, 0, 12);
         _body.Children.Add(heroCard);
+
+        // NATIVE ISLC + HIGH-PRECISION TIMER RESOLUTION (0.50 ms) PANEL!
+        _body.Children.Add(BuildNativeIslcCard());
 
         // Ranked Top Consumers with Proportional Inline Bars
         var rankHead = new Grid { Margin = new Thickness(0, 0, 0, 8) };
@@ -359,6 +351,134 @@ public partial class MainWindow
             row.Children.Add(btn);
             rankList.Children.Add(row);
         }
+    }
+
+    private Border BuildNativeIslcCard()
+    {
+        var cfg = IslcTimerEngine.Config;
+        var st = IslcTimerEngine.GetStatus();
+        bool globalTimerOn = AntiStutterEngine.ReadState("stutter_global_timer") == "1";
+
+        var sp = new StackPanel();
+        var headSplit = MakeResponsiveSplitGrid(68, 32);
+        headSplit.Margin = new Thickness(0, 0, 0, 10);
+
+        var hl = new StackPanel();
+        var hTop = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        hTop.Children.Add(VectorIcons.Create("pulse", _pal.Accent, 17));
+        hTop.Children.Add(new TextBlock
+        {
+            Text = "ISLC Nativo & Timer Resolution (0.50 ms)",
+            Foreground = _pal.TextPrimary,
+            FontSize = 14.5,
+            FontWeight = FontWeights.Bold,
+            Margin = new Thickness(7, 0, 8, 0)
+        });
+        hTop.Children.Add(MakeBadge(st.MonitorRunning ? $"ATIVO • Timer {st.CurrentTimerMs:0.000} ms" : $"Parado • Atual {st.CurrentTimerMs:0.000} ms", accentStyle: st.MonitorRunning));
+        hl.Children.Add(hTop);
+        hl.Children.Add(new TextBlock
+        {
+            Text = $"Replica o Intelligent Standby List Cleaner (ISLC) nativamente via ntdll.dll — sem driver! Limpezas: {st.PurgeCount} • Última: {st.LastPurgeTime}.",
+            Foreground = _pal.TextMuted,
+            FontSize = 11.5,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 3, 0, 0)
+        });
+        PlaceInResponsiveSplit(headSplit, hl, 0);
+
+        var hr = new WrapPanel { HorizontalAlignment = IsCompactViewport ? HorizontalAlignment.Left : HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        var startStopBtn = st.MonitorRunning
+            ? MakeSecondaryButton("Parar ISLC & Timer", () => { IslcTimerEngine.StopMonitor(); BuildShellAndDraw(preserveScroll: true); }, 34, 12, iconKey: "stop", variant: "danger")
+            : MakePrimaryButton("play", "Iniciar ISLC (0.50 ms)", () => { IslcTimerEngine.StartMonitor(cfg); BuildShellAndDraw(preserveScroll: true); }, capsule: true, height: 34, fontSize: 12);
+        hr.Children.Add(startStopBtn);
+        PlaceInResponsiveSplit(headSplit, hr, 1);
+        sp.Children.Add(headSplit);
+
+        // Editable ISLC Parameters Row (Responsive 4 -> 2 -> 1)
+        var inputsGrid = MakeResponsiveUniformGrid(4, 2, 1);
+        inputsGrid.Margin = new Thickness(-4, 0, -4, 8);
+
+        TextBox MakeIslcNumField(string label, string initial, out Border host)
+        {
+            var fsp = new StackPanel();
+            fsp.Children.Add(new TextBlock { Text = label, Foreground = _pal.TextMuted, FontSize = 10.5, Margin = new Thickness(0, 0, 0, 4) });
+            var tb = new TextBox
+            {
+                Text = initial,
+                Background = _pal.CardBg,
+                Foreground = _pal.TextPrimary,
+                CaretBrush = _pal.TextPrimary,
+                BorderBrush = _pal.Border,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(8, 4, 8, 4),
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = 12
+            };
+            fsp.Children.Add(tb);
+            host = new Border
+            {
+                Background = _pal.SubSurfaceBg,
+                BorderBrush = _pal.Border,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(9, 7, 9, 7),
+                Margin = new Thickness(4),
+                Child = fsp
+            };
+            return tb;
+        }
+
+        var tbTimer = MakeIslcNumField("Timer Desejado (ms — ex.: 0.50)", cfg.WantedTimerMs.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture), out var bTimer);
+        var tbStandby = MakeIslcNumField("Standby mínimo p/ limpar (MB)", cfg.StandbyThresholdMb.ToString(), out var bStandby);
+        var tbFree = MakeIslcNumField("RAM livre menor que (MB — 0=sempre)", cfg.FreeMemoryThresholdMb.ToString(), out var bFree);
+        var tbPoll = MakeIslcNumField("Intervalo de checagem (ms)", cfg.PollIntervalMs.ToString(), out var bPoll);
+        inputsGrid.Children.Add(bTimer); inputsGrid.Children.Add(bStandby); inputsGrid.Children.Add(bFree); inputsGrid.Children.Add(bPoll);
+        sp.Children.Add(inputsGrid);
+
+        var optRow = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 2, 0, 4) };
+        var saveApplyBtn = MakeSecondaryButton("Salvar & Aplicar Parâmetros", () =>
+        {
+            if (double.TryParse(tbTimer.Text.Replace(',', '.'), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out double tms))
+                cfg.WantedTimerMs = Math.Max(0.50, Math.Min(15.625, tms));
+            if (int.TryParse(tbStandby.Text, out int sb)) cfg.StandbyThresholdMb = Math.Max(64, sb);
+            if (int.TryParse(tbFree.Text, out int fr)) cfg.FreeMemoryThresholdMb = Math.Max(0, fr);
+            if (int.TryParse(tbPoll.Text, out int pl)) cfg.PollIntervalMs = Math.Max(1000, Math.Min(10000, pl));
+            IslcTimerEngine.SaveConfig(cfg);
+            if (st.MonitorRunning) IslcTimerEngine.StartMonitor(cfg);
+            NotifySuccess($"Configuração ISLC salva! Timer: {cfg.WantedTimerMs:0.00} ms • Standby ≥ {cfg.StandbyThresholdMb} MB • Livre < {cfg.FreeMemoryThresholdMb} MB.", "Ignite Pro • ISLC Nativo");
+            BuildShellAndDraw(preserveScroll: true);
+        }, 30, 11.5, iconKey: "save", variant: "accent");
+        saveApplyBtn.Margin = new Thickness(0, 2, 10, 4);
+        optRow.Children.Add(saveApplyBtn);
+
+        var preset050 = MakeSecondaryButton("Preset 0.50 ms + Metade RAM", () =>
+        {
+            cfg.WantedTimerMs = 0.50;
+            cfg.StandbyThresholdMb = 1024;
+            cfg.FreeMemoryThresholdMb = (int)IslcTimerEngine.GetRecommendedHalfRamMb();
+            IslcTimerEngine.SaveConfig(cfg);
+            BuildShellAndDraw(preserveScroll: true);
+        }, 30, 11.5);
+        preset050.Margin = new Thickness(0, 2, 10, 4);
+        optRow.Children.Add(preset050);
+
+        var gtBtn = MakeSecondaryButton(globalTimerOn ? "✓ GlobalTimer Win 11: ON" : "Ativar GlobalTimer Win 11", () =>
+        {
+            RunSingleTask("GlobalTimerResolutionRequests (Win 11)", () => Engine.Change("stutter_global_timer", globalTimerOn ? "0" : "1", "Registro: GlobalTimerResolutionRequests"));
+        }, 30, 11.5, variant: globalTimerOn ? "success" : "default");
+        gtBtn.Margin = new Thickness(0, 2, 0, 4);
+        optRow.Children.Add(gtBtn);
+        sp.Children.Add(optRow);
+
+        sp.Children.Add(new Border { Height = 1, Background = _pal.Divider, Margin = new Thickness(0, 4, 0, 4) });
+        sp.Children.Add(MakeCompactRackToggle("Iniciar ISLC & Timer 0.50 ms automaticamente com o Modo Gamer",
+            $"Resolução de hardware suportada: {st.MaxTimerMs:0.000} ms – {st.MinTimerMs:0.000} ms • Restaura automaticamente ao sair.",
+            cfg.AutoStartWithGamerMode, on => { cfg.AutoStartWithGamerMode = on; IslcTimerEngine.SaveConfig(cfg); }));
+
+        var card = MakeCard(sp, new Thickness(15, 12, 15, 10));
+        card.BorderBrush = st.MonitorRunning ? _pal.Accent : _pal.Border;
+        card.Margin = new Thickness(0, 0, 0, 12);
+        return card;
     }
 
     private StackPanel MakeLegendDot(Brush color, string text)

@@ -112,7 +112,7 @@ public static class SoftwareCatalogEngine
             Description = "Bibliotecas legadas oficiais do DirectX (d3dx9, xinput, xaudio) exigidas por jogos clássicos e competitivos.",
             IconKey = "gamepad",
             WingetIds = new[] { "Microsoft.DirectX" },
-            DetectKeywords = new[] { "DirectX End-User" },
+            DetectKeywords = new[] { "DirectX End-User", "DirectXRuntime", "Microsoft.DirectX" },
             RecommendedPostFormat = true,
             SupportsCustomLocation = false
         },
@@ -163,7 +163,8 @@ public static class SoftwareCatalogEngine
             Description = "Navegador rápido e compatível com sincronização de conta Google e extensões.",
             IconKey = "network",
             WingetIds = new[] { "Google.Chrome" },
-            DetectKeywords = new[] { "Google Chrome" }
+            DetectKeywords = new[] { "Google Chrome" },
+            SupportsCustomLocation = false
         },
         new CuratedSoftwareItem
         {
@@ -174,7 +175,8 @@ public static class SoftwareCatalogEngine
             Description = "Navegador focado em privacidade e velocidade com bloqueador nativo de anúncios e rastreadores.",
             IconKey = "shield",
             WingetIds = new[] { "Brave.Brave" },
-            DetectKeywords = new[] { "Brave" }
+            DetectKeywords = new[] { "Brave" },
+            SupportsCustomLocation = false
         },
         new CuratedSoftwareItem
         {
@@ -279,7 +281,8 @@ public static class SoftwareCatalogEngine
             IconKey = "gamepad",
             WingetIds = new[] { "Discord.Discord" },
             DetectKeywords = new[] { "Discord" },
-            RecommendedPostFormat = true
+            RecommendedPostFormat = true,
+            SupportsCustomLocation = false
         },
         new CuratedSoftwareItem
         {
@@ -369,7 +372,8 @@ public static class SoftwareCatalogEngine
             Description = "Streaming de música e podcasts para desktop.",
             IconKey = "play",
             WingetIds = new[] { "Spotify.Spotify" },
-            DetectKeywords = new[] { "Spotify" }
+            DetectKeywords = new[] { "Spotify" },
+            SupportsCustomLocation = false
         },
         new CuratedSoftwareItem
         {
@@ -448,10 +452,49 @@ public static class SoftwareCatalogEngine
         return "";
     }
 
+    /// <summary>
+    /// Ensures WinGet uses WinINet downloader (avoiding DeliveryOptimization 60s 0x80D02002 stalls).
+    /// Non-destructive: only writes if settings.json does not exist or has no downloader preference.
+    /// </summary>
+    public static void EnsureFastWingetDownloaderSetting()
+    {
+        try
+        {
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                @"Packages\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\LocalState");
+            if (!Directory.Exists(dir)) return;
+            string cfg = Path.Combine(dir, "settings.json");
+            if (!File.Exists(cfg))
+            {
+                File.WriteAllText(cfg, "{\"$schema\":\"https://aka.ms/winget-settings.schema.json\",\"network\":{\"downloader\":\"wininet\"}}\n");
+                return;
+            }
+            string txt = File.ReadAllText(cfg);
+            if (txt.IndexOf("\"downloader\"", StringComparison.OrdinalIgnoreCase) < 0 && txt.TrimEnd().EndsWith("}"))
+            {
+                int idx = txt.LastIndexOf('}');
+                string prefix = txt.Substring(0, idx).TrimEnd();
+                string comma = prefix.EndsWith("{") ? "" : ",";
+                string updated = prefix + comma + "\n  \"network\": { \"downloader\": \"wininet\" }\n}";
+                File.WriteAllText(cfg, updated);
+            }
+        }
+        catch { }
+    }
+
     public static HashSet<string> DetectInstalledItemIds(IEnumerable<string> installedAppNames)
     {
         var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var names = (installedAppNames ?? Array.Empty<string>()).Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
+
+        // DirectX End-User Runtime fallback check via System32 d3dx9_43.dll (since winget installs UAP runtime)
+        try
+        {
+            if (File.Exists(Path.Combine(Environment.SystemDirectory, "d3dx9_43.dll")))
+                found.Add("rt_directx");
+        }
+        catch { }
+
         if (names.Count == 0) return found;
 
         foreach (var item in Catalog)

@@ -246,34 +246,36 @@ public partial class MainWindow
     private async void BuildServicesPage()
     {
         int gen = _generation;
+        var hdrBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var optUselessBtn = MakePrimaryButton("broom", "Desativar Inúteis Recomendados", OptimizeRecommendedUselessServices, capsule: _theme == AppTheme.Gamer, height: 36, fontSize: 12);
+        optUselessBtn.Margin = new Thickness(0, 0, 6, 0);
+        hdrBtns.Children.Add(optUselessBtn);
+        hdrBtns.Children.Add(MakeSecondaryButton("Reconsultar", () => BuildShellAndDraw(preserveScroll: true), 36, 12, iconKey: "refresh"));
+
         _body.Children.Add(MakePageHeader(
             "Ignite Pro / Sistema & Apps / Serviços",
             "Serviços do Windows (SCM)",
-            "Inspeção nativa de gatilhos, início atrasado, dependências bidirecionais e impacto antes de qualquer alteração.",
-            MakePrimaryButton("refresh", "Reconsultar SCM", () => BuildShellAndDraw(), capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13)));
+            "Inspeção nativa e desativação segura de serviços inúteis (SysMain, Telefonia, Fax, Telemetria, Mapas) — preservando 100% Riot Vanguard (vgc/vgk), Rede e Áudio.",
+            hdrBtns));
 
-        var filterRow = new Grid { Margin = new Thickness(0, 0, 0, 10) };
-        filterRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(240) });
-        filterRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        filterRow.Children.Add(MakeSearchBoxWithPlaceholder(_svcSearch, "Pesquisar serviço ou categoria…", out var searchBox));
+        var filterRow = MakeResponsiveSplitGrid(35, 65);
+        filterRow.Margin = new Thickness(0, 0, 0, 10);
+        PlaceInResponsiveSplit(filterRow, MakeSearchBoxWithPlaceholder(_svcSearch, "Pesquisar serviço (SysMain, TapiSrv…)…", out var searchBox), 0);
 
-        var pills = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        foreach (var f in new[] { "Todos", "Homologados", "Em execução", "Manual", "Protegidos" })
+        var pills = new WrapPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = IsCompactViewport ? HorizontalAlignment.Left : HorizontalAlignment.Right };
+        foreach (var f in new[] { "Inúteis Recomendados", "Todos", "Homologados", "Em execução", "Manual", "Protegidos" })
         {
             string fl = f;
             var btn = fl == _svcFilter
-                ? MakePrimaryButton(null, fl, () => { _svcFilter = fl; BuildShellAndDraw(); }, capsule: true, height: 28, fontSize: 11)
-                : MakeSecondaryButton(fl, () => { _svcFilter = fl; BuildShellAndDraw(); }, height: 28, fontSize: 11);
-            btn.Margin = new Thickness(4, 0, 0, 0);
+                ? MakePrimaryButton(null, fl, () => { _svcFilter = fl; BuildShellAndDraw(preserveScroll: true); }, capsule: true, height: 27, fontSize: 11)
+                : MakeSecondaryButton(fl, () => { _svcFilter = fl; BuildShellAndDraw(preserveScroll: true); }, height: 27, fontSize: 11);
+            btn.Margin = new Thickness(4, 2, 0, 2);
             pills.Children.Add(btn);
         }
-        Grid.SetColumn(pills, 1);
-        filterRow.Children.Add(pills);
+        PlaceInResponsiveSplit(filterRow, pills, 1);
         _body.Children.Add(filterRow);
 
-        var split = new Grid();
-        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(58, GridUnitType.Star) });
-        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(42, GridUnitType.Star) });
+        var split = MakeResponsiveSplitGrid(56, 44);
 
         var svcListBox = new ListBox
         {
@@ -284,18 +286,17 @@ public partial class MainWindow
             BorderThickness = new Thickness(1),
             HorizontalContentAlignment = HorizontalAlignment.Stretch
         };
+        ScrollViewer.SetHorizontalScrollBarVisibility(svcListBox, ScrollBarVisibility.Disabled);
         svcListBox.Resources[SystemColors.HighlightBrushKey] = _pal.NavActiveBg;
         svcListBox.Resources[SystemColors.InactiveSelectionHighlightBrushKey] = _pal.NavActiveBg;
         svcListBox.Resources[SystemColors.HighlightTextBrushKey] = _pal.TextPrimary;
         svcListBox.Resources[SystemColors.InactiveSelectionHighlightTextBrushKey] = _pal.TextPrimary;
-        var leftWrap = new Border { Margin = new Thickness(0, 0, 10, 0), Child = svcListBox };
-        Grid.SetColumn(leftWrap, 0);
-        split.Children.Add(leftWrap);
+        var leftWrap = new Border { Child = svcListBox };
+        PlaceInResponsiveSplit(split, leftWrap, 0);
 
         _svcInspectorHost = new StackPanel();
         var rightCard = MakeCard(_svcInspectorHost, new Thickness(14, 12, 14, 12));
-        Grid.SetColumn(rightCard, 1);
-        split.Children.Add(rightCard);
+        PlaceInResponsiveSplit(split, rightCard, 1);
         _body.Children.Add(split);
 
         _svcInspectorHost.Children.Add(new TextBlock { Text = "Consultando Service Control Manager…", Foreground = _pal.TextMuted, FontSize = 12 });
@@ -309,6 +310,7 @@ public partial class MainWindow
             var q = (_svcSearch ?? "").Trim();
             var filtered = _cachedServices.Where(s =>
             {
+                if (_svcFilter == "Inúteis Recomendados" && !Rules.RecommendedUselessServices.Contains(s.ServiceName)) return false;
                 if (_svcFilter == "Homologados" && !s.IsHomologated) return false;
                 if (_svcFilter == "Em execução" && s.Status != System.ServiceProcess.ServiceControllerStatus.Running) return false;
                 if (_svcFilter == "Manual" && s.StartTypeCode != "3") return false;
@@ -325,14 +327,15 @@ public partial class MainWindow
                 var row = new Grid { Margin = new Thickness(4, 3, 4, 3) };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                var t = new StackPanel();
+                var t = new StackPanel { Margin = new Thickness(0, 0, 8, 0) };
                 t.Children.Add(new TextBlock { Text = svc.DisplayName, Foreground = _pal.TextPrimary, FontSize = 12, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
-                t.Children.Add(new TextBlock { Text = $"{svc.ServiceName} • {svc.StartTypeLabel} • {svc.StatusText}", Foreground = _pal.TextMuted, FontSize = 10.5 });
+                t.Children.Add(new TextBlock { Text = $"{svc.ServiceName} • {svc.StartTypeLabel} • {svc.StatusText}", Foreground = _pal.TextMuted, FontSize = 10.5, TextTrimming = TextTrimming.CharacterEllipsis });
                 row.Children.Add(t);
                 var bdg = MakeBadge(svc.IsHomologated ? "Homologado" : svc.IsProtected ? "Protegido" : "Leitura", accentStyle: svc.IsHomologated);
+                bdg.VerticalAlignment = VerticalAlignment.Center;
                 Grid.SetColumn(bdg, 1);
                 row.Children.Add(bdg);
-                svcListBox.Items.Add(new ListBoxItem { Content = row, Tag = svc, Padding = new Thickness(4, 3, 4, 3) });
+                svcListBox.Items.Add(new ListBoxItem { Content = row, Tag = svc, Padding = new Thickness(4, 3, 4, 3), HorizontalContentAlignment = HorizontalAlignment.Stretch });
             }
             if (filtered.Count > 0)
             {
@@ -382,18 +385,52 @@ public partial class MainWindow
         if (svc.CanModifyStartMode)
         {
             bool isDisabled = svc.StartTypeCode == "4";
-            _svcInspectorHost.Children.Add(MakePrimaryButton("services", isDisabled ? "Restaurar Modo Manual" : "Desativar Serviço Opcional", () =>
+            string actionLabel = isDisabled
+                ? "Restaurar Modo Manual"
+                : (svc.Status == System.ServiceProcess.ServiceControllerStatus.Running ? "Parar e Desativar Serviço" : "Desativar Serviço Opcional");
+            _svcInspectorHost.Children.Add(MakePrimaryButton("services", actionLabel, () =>
             {
                 string next = isDisabled ? "3" : "4";
                 string nextLbl = isDisabled ? "Manual" : "Desativado";
-                if (AskConfirm($"Alterar '{svc.DisplayName}' para {nextLbl}?\nImpacto: {svc.ImpactText}\nReversível pelo Histórico: Sim"))
+                if (AskConfirm($"Alterar '{svc.DisplayName}' ({svc.ServiceName}) para {nextLbl}?\n\nImpacto: {svc.ImpactText}\nReversível pelo Histórico: Sim"))
                     RunSingleTask($"Serviço {svc.DisplayName} → {nextLbl}", () => Engine.Change(svc.ServiceName, next, $"Serviço {svc.DisplayName} ({nextLbl})"));
-            }, capsule: _theme == AppTheme.Gamer, height: 30, fontSize: 11.5));
+            }, capsule: _theme == AppTheme.Gamer, height: 32, fontSize: 11.5));
         }
         else
         {
             _svcInspectorHost.Children.Add(MakeSecondaryButton(svc.IsProtected ? "Serviço Protegido (Somente Leitura)" : "Somente Leitura", () => { }, 28, 11.5, disabled: true));
         }
+    }
+
+    private void OptimizeRecommendedUselessServices()
+    {
+        if (_cachedServices == null) return;
+        var targets = _cachedServices
+            .Where(s => Rules.RecommendedUselessServices.Contains(s.ServiceName) && s.CanModifyStartMode && s.StartTypeCode != "4")
+            .ToList();
+
+        if (targets.Count == 0)
+        {
+            NotifySuccess("Todos os serviços inúteis recomendados (SysMain, Telefonia, Fax, Telemetria, Mapas, etc.) já estão desativados!", "Ignite Pro • Serviços");
+            return;
+        }
+
+        string listTxt = string.Join("\n", targets.Select(t => $"• {t.DisplayName} ({t.ServiceName})"));
+        if (!AskConfirm(
+            $"Parar e desativar {targets.Count} serviço(s) opcionais/inúteis abaixo?\n\n" +
+            listTxt +
+            "\n\n100% blindado: Riot Vanguard (vgc/vgk), Áudio, Rede, Windows Update e Impressão NÃO são tocados. Tudo reversível no Histórico.",
+            "Ignite Pro 9.0 • Otimizar Serviços", "Desativar Selecionados"))
+            return;
+
+        var steps = targets.Select(t => new BatchStep
+        {
+            Id = "svc_" + t.ServiceName,
+            Name = $"Desativar {t.ServiceName}",
+            Work = () => Engine.Change(t.ServiceName, "4", $"Serviço {t.DisplayName} (Desativado)")
+        }).ToList();
+
+        RunBatchTasks(steps);
     }
 
     // =========================================================================
@@ -857,9 +894,9 @@ public partial class MainWindow
             _body.Children.Add(bCard);
         }
 
-        // 4 Clean Settings Subtabs
-        var stGrid = new Grid { Margin = new Thickness(0, 0, 0, 12) };
-        for (int i = 0; i < 4; i++) stGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        // 4 Clean Settings Subtabs (Responsive 4 -> 2 -> 2)
+        var stGrid = MakeResponsiveUniformGrid(4, 2, 2);
+        stGrid.Margin = new Thickness(-4, 0, -4, 12);
         var stSpecs = new[]
         {
             ("settings", "Geral & Aparência"),
@@ -873,8 +910,7 @@ public partial class MainWindow
             UIElement b = _settingsTab == i
                 ? MakePrimaryButton(stSpecs[i].Item1, stSpecs[i].Item2, () => { _settingsTab = idx; BuildShellAndDraw(); }, capsule: false, height: 32, fontSize: 11.5)
                 : MakeSecondaryButton(stSpecs[i].Item2, () => { _settingsTab = idx; BuildShellAndDraw(); }, height: 32, fontSize: 11.5, iconKey: stSpecs[i].Item1);
-            var w = new Border { Margin = new Thickness(i == 0 ? 0 : 4, 0, i == 3 ? 0 : 4, 0), Child = b };
-            Grid.SetColumn(w, i);
+            var w = new Border { Margin = new Thickness(4, 2, 4, 2), Child = b };
             stGrid.Children.Add(w);
         }
         _body.Children.Add(stGrid);
@@ -890,15 +926,13 @@ public partial class MainWindow
 
     private void BuildSettingsGeneralTab()
     {
-        var tGrid = new Grid { Margin = new Thickness(0, 0, 0, 12) };
-        for (int i = 0; i < 3; i++) tGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var tGrid = MakeResponsiveUniformGrid(3, 3, 1);
+        tGrid.Margin = new Thickness(-4, 0, -4, 12);
 
         var sw1 = MakeThemePreviewCard("Claro", "Fundo branco limpo • Alto contraste", "#F8FAFC", "#FFFFFF", "#E11D48", _theme == AppTheme.Light, () => SetTheme(AppTheme.Light));
         var sw2 = MakeThemePreviewCard("Escuro", "Azul profundo • Conforto noturno", "#0E121D", "#1B2233", "#8B5CF6", _theme == AppTheme.Dark, () => SetTheme(AppTheme.Dark));
         var sw3 = MakeThemePreviewCard("Gamer", "Preto carmesim • Modo Jogos", "#10070A", "#220D14", "#FF2A4B", _theme == AppTheme.Gamer, () => SetTheme(AppTheme.Gamer));
-        sw1.Margin = new Thickness(0, 0, 6, 0); Grid.SetColumn(sw1, 0);
-        sw2.Margin = new Thickness(4, 0, 4, 0); Grid.SetColumn(sw2, 1);
-        sw3.Margin = new Thickness(6, 0, 0, 0); Grid.SetColumn(sw3, 2);
+        sw1.Margin = new Thickness(4); sw2.Margin = new Thickness(4); sw3.Margin = new Thickness(4);
         tGrid.Children.Add(sw1); tGrid.Children.Add(sw2); tGrid.Children.Add(sw3);
         _body.Children.Add(tGrid);
 
@@ -1041,7 +1075,7 @@ public partial class MainWindow
     private void BuildSettingsHardwareTab()
     {
         var parts = HardwareInventory.CollectDetailedParts(_snap);
-        var grid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2 };
+        var grid = MakeResponsiveUniformGrid(2, 2, 1);
         foreach (var part in parts)
         {
             var sp = new StackPanel();

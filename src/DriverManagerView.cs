@@ -23,14 +23,59 @@ public partial class MainWindow
     private readonly HashSet<string> _selectedSoftIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     private HashSet<string> _detectedInstalledSoftIds;
 
+    private TextBlock _softHeroTitle;
+    private StackPanel _softHeroBtns;
+    private Button _headerSoftInstallBtn;
+
+    private void UpdateSoftwareSelectionUiInPlace()
+    {
+        int cnt = _selectedSoftIds.Count;
+        int installedCount = _detectedInstalledSoftIds?.Count ?? 0;
+
+        if (_softHeroTitle != null)
+        {
+            _softHeroTitle.Text = cnt > 0
+                ? $"Fila de Pré-instalação — {cnt} item(ns) marcado(s)"
+                : $"Central de Pré-instalação — {SoftwareCatalogEngine.Catalog.Length} itens oficiais ({installedCount} já instalados)";
+        }
+
+        if (_softHeroBtns != null)
+        {
+            _softHeroBtns.Children.Clear();
+            var kitBtn = MakeSecondaryButton("Kit Pós-Formatação", SelectPostFormatKit, 34, 11.5, iconKey: "check", variant: "success");
+            kitBtn.Margin = new Thickness(0, 0, 8, 0);
+            _softHeroBtns.Children.Add(kitBtn);
+            if (cnt > 0)
+            {
+                var clrBtn = MakeSecondaryButton("Limpar", () => { _selectedSoftIds.Clear(); BuildShellAndDraw(preserveScroll: true); }, 34, 11.5, iconKey: "trash");
+                clrBtn.Margin = new Thickness(0, 0, 8, 0);
+                _softHeroBtns.Children.Add(clrBtn);
+                _softHeroBtns.Children.Add(MakePrimaryButton("download", $"Instalar ({cnt})", LaunchSelectedSoftwareInstall, capsule: true, height: 34, fontSize: 12));
+            }
+        }
+
+        if (_headerSoftInstallBtn != null && _headerSoftInstallBtn.Content is Border bd && bd.Child is StackPanel sp)
+        {
+            var tb = sp.Children.OfType<TextBlock>().FirstOrDefault();
+            if (tb != null)
+                tb.Text = cnt > 0 ? $"Instalar Selecionados ({cnt})" : "Selecionar Kit Pós-Formatação";
+        }
+    }
+
     private async void BuildDriversPage()
     {
         int gen = _generation;
         int pendingCount = _lastWhqlResult?.Updates?.Count ?? 0;
 
-        UIElement headerAction = _driversSubTab == 0
-            ? (UIElement)MakePrimaryButton("refresh", _searchingWhql ? "Verificando…" : "Verificar Drivers", () => _ = SearchWhqlDriversAsync(autoPromptInstall: false), capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13)
-            : MakePrimaryButton("download",
+        _headerSoftInstallBtn = null;
+        UIElement headerAction;
+        if (_driversSubTab == 0)
+        {
+            headerAction = MakePrimaryButton("refresh", _searchingWhql ? "Verificando…" : "Verificar Drivers", () => _ = SearchWhqlDriversAsync(autoPromptInstall: false), capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13);
+        }
+        else
+        {
+            _headerSoftInstallBtn = MakePrimaryButton("download",
                 _selectedSoftIds.Count > 0 ? $"Instalar Selecionados ({_selectedSoftIds.Count})" : "Selecionar Kit Pós-Formatação",
                 () =>
                 {
@@ -38,6 +83,8 @@ public partial class MainWindow
                     else SelectPostFormatKit();
                 },
                 capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13);
+            headerAction = _headerSoftInstallBtn;
+        }
 
         _body.Children.Add(MakePageHeader(
             _driversSubTab == 0 ? "Ignite Pro / Sistema & Apps / Drivers e App" : "Ignite Pro / Sistema & Apps / Drivers e App / Programas",
@@ -54,8 +101,8 @@ public partial class MainWindow
 
         var tabSpecs = new[]
         {
-            (0, "driver", "Drivers do PC (Busca Ao Vivo)"),
-            (1, "apps",   "Programas & Runtimes (Pré-instalação)")
+            (0, "driver", "Drivers do PC (Ao Vivo)"),
+            (1, "apps",   "Programas & Runtimes")
         };
         foreach (var ts in tabSpecs)
         {
@@ -508,9 +555,9 @@ public partial class MainWindow
         heroGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var hl = new StackPanel { Margin = new Thickness(0, 0, 12, 0) };
-        var hTop = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var hTop = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         hTop.Children.Add(VectorIcons.Create("apps", _pal.Accent, 18));
-        hTop.Children.Add(new TextBlock
+        _softHeroTitle = new TextBlock
         {
             Text = selectedCount > 0
                 ? $"Fila de Pré-instalação — {selectedCount} item(ns) marcado(s)"
@@ -518,8 +565,10 @@ public partial class MainWindow
             Foreground = _pal.TextPrimary,
             FontSize = 14,
             FontWeight = FontWeights.Bold,
-            Margin = new Thickness(8, 0, 10, 0)
-        });
+            Margin = new Thickness(8, 0, 10, 0),
+            TextWrapping = TextWrapping.Wrap
+        };
+        hTop.Children.Add(_softHeroTitle);
         if (!string.IsNullOrEmpty(gpuVendor))
         {
             hTop.Children.Add(MakeBadge($"GPU: {gpuName}", accentStyle: true));
@@ -528,7 +577,7 @@ public partial class MainWindow
         hl.Children.Add(new TextBlock
         {
             Text = wingetOk
-                ? "Instalação silenciosa direto do catálogo oficial Microsoft winget e portais dos fabricantes (AMD, NVIDIA, Intel) — sem anúncios ou instaladores modificados."
+                ? "Instalação silenciosa direto do catálogo oficial Microsoft winget (modo rápido WinINet) e portais oficiais AMD / NVIDIA — sem anúncios."
                 : "Alguns programas abrirão o site oficial do fabricante porque o utilitário winget não foi localizado neste Windows.",
             Foreground = _pal.TextMuted,
             FontSize = 11.5,
@@ -537,20 +586,10 @@ public partial class MainWindow
         });
         heroGrid.Children.Add(hl);
 
-        var hBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        var kitBtn = MakeSecondaryButton("Kit Pós-Formatação", SelectPostFormatKit, 34, 11.5, iconKey: "check", variant: "success");
-        kitBtn.Margin = new Thickness(0, 0, 8, 0);
-        hBtns.Children.Add(kitBtn);
-
-        if (selectedCount > 0)
-        {
-            var clrBtn = MakeSecondaryButton("Limpar", () => { _selectedSoftIds.Clear(); BuildShellAndDraw(); }, 34, 11.5, iconKey: "trash");
-            clrBtn.Margin = new Thickness(0, 0, 8, 0);
-            hBtns.Children.Add(clrBtn);
-            hBtns.Children.Add(MakePrimaryButton("download", $"Instalar ({selectedCount})", LaunchSelectedSoftwareInstall, capsule: true, height: 34, fontSize: 12));
-        }
-        Grid.SetColumn(hBtns, 1);
-        heroGrid.Children.Add(hBtns);
+        _softHeroBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(_softHeroBtns, 1);
+        heroGrid.Children.Add(_softHeroBtns);
+        UpdateSoftwareSelectionUiInPlace();
 
         var heroCard = MakeCard(heroGrid, new Thickness(15, 12, 15, 12));
         heroCard.BorderBrush = _pal.Accent;
@@ -696,14 +735,14 @@ public partial class MainWindow
                         singleBtn.Margin = new Thickness(0, 0, 8, 0);
                         right.Children.Add(singleBtn);
 
-                        // Toggle to include in multi-install batch (supports both winget & direct AMD/NVIDIA!)
+                        // Toggle to include in multi-install batch — updates header in-place WITHOUT jumping scroll to top!
                         if (!item.IsWebPortalOnly)
                         {
                             right.Children.Add(Gauges.CreateToggleSwitch(_pal, isSelected, on =>
                             {
                                 if (on) _selectedSoftIds.Add(item.Id);
                                 else _selectedSoftIds.Remove(item.Id);
-                                BuildShellAndDraw();
+                                UpdateSoftwareSelectionUiInPlace();
                             }, "Selecionar " + item.Name));
                         }
                     }
@@ -734,7 +773,7 @@ public partial class MainWindow
         }
         if (_selectedSoftIds.Count == 0)
             NotifySuccess("Todos os programas e runtimes essenciais do Kit Pós-Formatação já estão instalados neste computador!", "Ignite Pro • Tudo Instalado");
-        BuildShellAndDraw();
+        BuildShellAndDraw(preserveScroll: true);
     }
 
     private void LaunchSelectedSoftwareInstall()

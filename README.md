@@ -1,6 +1,6 @@
-# Ignite Pro 7.0 (`v7.0.4.0`)
+# Ignite Pro 9.0 (`v9.0.0.0`)
 
-**Otimizador de desempenho e central gamer nativo para Windows 10/11 (x64, C# WPF / .NET Framework 4.8+)** — focado em fluidez real, baixa latência, telemetria honesta **sem driver de kernel**, controle reversível de todas as alterações e conformidade integral com a **LGPD (Lei nº 13.709/2018)**.
+**Otimizador de desempenho, central anti-stutter (1% Low) e central gamer nativo para Windows 10/11 (x64, C# WPF / .NET Framework 4.8+)** — focado em fluidez real, baixa latência, telemetria Zero-Overhead **sem driver de kernel**, Medidor de Internet (Speedtest), ISLC Nativo + Timer `0.50 ms`, Central de Registro Reversível, Serviços Otimizados, controle transparente do Windows Defender e conformidade integral com a **LGPD (Lei nº 13.709/2018)**.
 
 - **Site oficial de download:** https://ignite-pro.pages.dev/
 - **Licença:** [MIT License](LICENSE)
@@ -31,7 +31,7 @@
 ## Instalação & Desinstalação
 
 Baixe o instalador oficial único (`.exe`) em https://ignite-pro.pages.dev/ ou na aba **Releases** deste repositório:
-1. Execute `IgnitePro-7.0-Preview3-Setup-x64.exe` (Windows 10/11 64-bit com .NET Framework 4.8+).
+1. Execute `IgnitePro-9.0-Setup-x64.exe` (Windows 10/11 64-bit com .NET Framework 4.8+).
 2. Escolha os componentes (atalhos, inicialização opcional na bandeja) e a pasta de instalação.
 3. Nenhuma alteração é aplicada no Windows durante a instalação.
 4. Para remover, utilize o **Desinstalador oficial** (Painel de Controle ou Menu Iniciar), que permite escolher se deseja manter ou apagar seus dados locais (`%LOCALAPPDATA%\IgnitePro7`).

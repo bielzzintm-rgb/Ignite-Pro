@@ -77,10 +77,10 @@ public static class DebloatEngine
             Category = "Serviços & Processos",
             Name = "Consolidar processos svchost.exe (RAM real)",
             SourceTag = "Diminuir processos.reg",
-            Description = "Ajusta SvcHostSplitThresholdInKB para consolidar serviços do Windows em menos instâncias svchost no Gerenciador de Tarefas.",
-            VisualGuide = "Equivalente seguro ao 'Diminuir processos do windows.reg', calibrado automaticamente conforme a sua memória RAM instalada. 100% reversível no Histórico.",
+            Description = "Ajusta SvcHostSplitThresholdInKB conforme a tabela HEX da sua RAM (opcional — em PCs gamers Windows 11, manter o padrão costuma dar menos latência).",
+            VisualGuide = "Equivalente à tabela HEX do SvcHostSplitThresholdInKB. Deixe desmarcado se quiser manter o isolamento padrão do Windows 11 (você também pode alternar na aba Gaming > Anti-Stutter). 100% reversível.",
             IconKey = "processes",
-            DefaultSelected = true,
+            DefaultSelected = false,
             RequiresElevation = true
         },
         new DebloatTweakSpec
@@ -271,16 +271,10 @@ public static class DebloatEngine
         {
             double totalGb = TelemetryEngine.Read(false, false).RamTotalGb;
             if (totalGb >= 4)
-            {
-                // Round up cleanly to total RAM in KB (at least 64 GB / 0x04000000 if >= 64 GB, or exact RAM + 4 GB headroom!)
-                ulong kb = (ulong)Math.Ceiling((totalGb + 4.0) * 1024.0 * 1024.0);
-                if (kb < 0x01000000UL) kb = 0x01000000UL;
-                if (kb > 0x04000000UL) kb = 0x04000000UL;
-                return (uint)kb;
-            }
+                return AntiStutterEngine.ComputeExactSvcHostKbForRamGb(totalGb);
         }
         catch { }
-        return 0x04000000u; // 67108864 KB (matches user's Diminuir processos do windows.reg)
+        return 0x1000000u; // 16 GB fallback
     }
 
     /// <summary>

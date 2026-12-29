@@ -1,64 +1,50 @@
-Ignite Pro 7.0 | Preview 3.3 (7.0.3.3) — Windows 10/11 x64 (.NET Framework 4.8+)
+Ignite Pro 9.0 (9.0.0.0) — Windows 10/11 x64 (.NET Framework 4.8+)
 ================================================================================
-Aplicativo nativo C# WPF focado em desempenho real, telemetria sem driver de
-kernel, arquitetura modular em 12 telas dedicadas, Modo Gamer Global em vermelho,
-Desinstalador de Apps & Microsoft Edge (somente navegador, WebView2/EdgeCore
-100% preservados), Executor de Scripts (.ps1/.bat), Atualizador Seguro (SHA-256)
-e conformidade integral com a LGPD.
+Aplicativo nativo C# WPF focado em desempenho real, estabilidade de frametime
+(1% Low / Anti-Stutter), telemetria Zero-Overhead sem driver de kernel,
+Medidor de Internet (Speedtest), ISLC Nativo + Timer 0.50 ms, Central de
+Registro Reversível, Serviços Otimizados, Gerenciador do Windows Defender e
+conformidade integral com a LGPD.
 
-NOVIDADES DA VERSÃO 7.0.3.3 (PREVIEW 3.3):
-- Correção completa do Desinstalador do Microsoft Edge no Windows 11 24H2/25H2+:
-  * Passa argumentos oficiais completos (--uninstall --msedge --channel=stable
-    --system-level --force-uninstall) com flag EdgeUpdateDev\AllowUninstall e
-    fallback cirúrgico apenas para o navegador (msedge.exe, atalhos e registro
-    do navegador), preservando 100% WebView2 Runtime, EdgeCore e EdgeUpdate.
-  * Política de bloqueio de reinstalação agora bloqueia apenas o GUID do
-    navegador Edge ({56EB18F8-...}), mantendo o WebView2 atualizando normalmente.
+NOVIDADES DA VERSÃO 9.0 (9.0.0.0):
+- Layout 100% Responsivo (DPI-Aware):
+  * Adaptação automática à área útil da tela (WorkArea) e breakpoints 4 → 2 → 1
+    colunas + barra lateral retrátil em janelas menores — zero cortes ou botões
+    espremidos fora da tela.
+- Correção Completa de Programas & Runtimes:
+  * Marcar/desmarcar apps na fila não volta mais a página para o topo.
+  * WinGet otimizado com downloader rápido WinINet (elimina travamentos de 60s
+    do DeliveryOptimization), leitura ao vivo caractere-a-caractere (\r/\n),
+    opção "Instalar Todos no Padrão" e fallback inteligente de --location.
+- Nova Sub-aba Gaming > Anti-Stutter (Valorant / 1% Low) & Registro Pro:
+  * Desativação reversível de MPO (OverlayTestMode=5), AMD Shader Cache Sempre
+    Ligado (32 00), AMD ULPS OFF, Modo de Jogo, GameDVR OFF, HAGS e MMCSS High.
+  * Central de Registro: Hibernação OFF (powercfg /hibernate off), tabela HEX
+    exata de SvcHostSplitThresholdInKB conforme RAM instalada, Win32PrioritySeparation
+    (0x26 / 0x28), GlobalTimerResolutionRequests (Win 11), DisablePagingExecutive,
+    NTFS Last Access OFF, TCP Nagle OFF e MenuShowDelay=10ms.
+  * Modo Gamer v9 usa PROCTHROTTLEMIN=5% + CPMINCORES=100% (preserva VRMs e
+    Precision Boost 2) e blinda Valorant/Riot/jogos contra EcoQoS.
+  * Diagnóstico somente leitura do Valorant (GameUserSettings.ini + Hz do monitor).
+- Telemetria Zero-Overhead:
+  * Auto-pausa automática do polling WMI/PDH quando um jogo está rodando,
+    eliminando picos de CPU/DPC causados por monitoramento em segundo plano.
+- ISLC Nativo & Timer Resolution (0.50 ms) em Memory & ISLC:
+  * Controle nativo de resolução de timer via ntdll.dll (NtSetTimerResolution)
+    + monitor automático de Standby List sem driver de kernel.
+- Medidor de Internet Integrado (Speedtest):
+  * Download/Upload multi-stream, Ping ocioso, Jitter, Perda e nota de
+    Bufferbloat (ping sob carga) via servidor Edge Cloudflare mais próximo.
+- Serviços do Windows Expandidos:
+  * Homologação segura de SysMain, Telefonia (TapiSrv), Fax, Telemetria,
+    Mapas, RetailDemo, RemoteRegistry, etc., com botão 1-clique "Desativar
+    Inúteis Recomendados" (blindando 100% Riot Vanguard vgc/vgk, Rede e Áudio).
+- Nova Aba Windows Defender (Base para v10.0):
+  * Status real ao vivo (incluindo Tamper Protection), exclusões de pastas de
+    jogos em 1 clique (Add-MpPreference) e controle transparente compatível com
+    Windows 11 e assinatura digital SignPath.
 
-NOVIDADES DA VERSÃO 7.0.3.2 (PREVIEW 3.2):
-- Nova aba dedicada "Scripts (.ps1/.bat)" em Controle:
-  * Ambiente 100% limpo (sem scripts pré-selecionados) para escrever, colar ou
-    importar arquivos .ps1 (PowerShell) ou .bat (Batch) do computador.
-  * Botão Executar (Run) com saída ao vivo (stdout/stderr) no console integrado,
-    botão Parar, Salvar, Limpar e opção de executar como Admin (UAC).
-- Canal oficial de atualizações configurado com verificação SHA-256 (LGPD).
-
-NOVIDADES DA VERSÃO 7.0.3.1 (PREVIEW 3.1):
-- Instalador & Desinstalador Redesenhados (Padrão UX/UI):
-  * Arte visual exclusiva de instalação (carmesim/violeta) e desinstalação
-    tranquila (azul-ardósia) alinhada ao Design System do Ignite Pro.
-  * Escolha de componentes (atalhos opcionais, inicialização na bandeja opt-in),
-    escolha livre da pasta de instalação e botão "Executar o Ignite Pro agora"
-    (iniciando como usuário padrão, sem elevação indevida).
-  * Desinstalador guiado no mesmo padrão visual com opção LGPD (desmarcada por
-    padrão) para preservar ou apagar permanentemente os dados locais.
-- Atualizador Seguro pelo GitHub (Configurações > Atualizações & LGPD):
-  * 100% sob demanda (nunca acessa a internet em segundo plano sem seu clique).
-  * Zero telemetria pessoal ou identificadores de hardware enviados (LGPD).
-  * Validação estrita de domínios oficiais do GitHub (TLS 1.2+) e conferência
-    criptográfica obrigatória de SHA-256 antes de executar qualquer instalador.
-- Configurações Detalhadas (4 Sub-abas):
-  * Geral & Aparência: temas, guias visuais, notificações e modo leve.
-  * Atualizações & LGPD: verificação no GitHub, repositório configurável e
-    painel transparente de conformidade LGPD/OWASP.
-  * Meu Computador (Peças): leitura real do seu hardware (CPU, GPU, módulos de
-    RAM, Placa-Mãe/BIOS, Discos Físicos e Sistema) explicando o papel de cada
-    peça e o que o Ignite Pro otimiza nela.
-  * Sobre & Wiki: apresentação clara do aplicativo e enciclopédia pesquisável
-    com explicações técnicas de todas as funções.
-
-ARQUITETURA EM 11 TELAS (4 CATEGORIAS):
-- MONITORAMENTO: Dashboard | Gaming Mode (com perfis .cfg e categorias por jogo)
-- OTIMIZAÇÃO: Energia & CPU | Memory Cleaner | Disk Optimizer
-- SISTEMA & APPS: Desinstalar Apps (incluindo Microsoft Edge preservando WebView2)
-  | Processos (Master-Detail + EcoQoS) | Serviços (SCM completo) | Inicialização
-- CONTROLE: Histórico (Diário Transacional v2) | Configurações, Atualizações & Wiki
-
-PRIVACIDADE, SEGURANÇA E AVISOS:
-- Conformidade LGPD (Art. 6º, 46 e 49): dados de preferências, histórico e perfis
-  ficam exclusivamente em %LOCALAPPDATA%\IgnitePro7 no seu próprio computador.
-- Interface roda sempre como usuário padrão (asInvoker); elevação UAC ocorre
-  apenas quando você confirma uma ação administrativa específica.
-- Versão Preview 3.1 sem certificado digital comercial EV/OV (não assinada).
-- Nenhuma otimização é aplicada automaticamente durante a instalação ou ao trocar
-  apenas o tema visual no rodapé.
+PRIVACIDADE E SEGURANÇA:
+- Conformidade LGPD: dados ficam exclusivamente em %LOCALAPPDATA%\IgnitePro7.
+- Todas as alterações de registro/serviços são registradas no Histórico (v2)
+  com reversão segura em 1 clique.
