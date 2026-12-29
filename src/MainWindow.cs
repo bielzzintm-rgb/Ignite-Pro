@@ -20,10 +20,10 @@ using Forms = System.Windows.Forms;
 using static Engine;
 using static Rules;
 
-[assembly: System.Reflection.AssemblyVersion("9.0.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("9.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion("9.0.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("9.0.1.0")]
 [assembly: System.Reflection.AssemblyProduct("Ignite Pro")]
-[assembly: System.Reflection.AssemblyTitle("Ignite Pro 9.0 (v9.0.0.0)")]
+[assembly: System.Reflection.AssemblyTitle("Ignite Pro 9.0 (v9.0.1.0)")]
 [assembly: System.Reflection.AssemblyCompany("Ignite Pro Open Source Project")]
 [assembly: System.Reflection.AssemblyDescription("Otimizador de desempenho, telemetria e central gamer open-source para Windows 10/11 (x64)")]
 [assembly: System.Reflection.AssemblyCopyright("Copyright (c) Ignite Pro Contributors (MIT License)")]
@@ -112,12 +112,16 @@ public partial class MainWindow : Window
     private ScrollViewer _contentScroll;
     private StackPanel _body;
     private TextBlock _titleBarText;
+    private TextBlock _uptimeTitleText;
+    private TextBlock _clockTitleText;
+    private Border _clockPillBorder;
     private TextBlock _footerStatus;
     private ProgressBar _footerProgress;
     private Button _cancelBatchBtn;
     private Border _footerBar;
     private Forms.NotifyIcon _tray;
     private readonly DispatcherTimer _timer = new DispatcherTimer();
+    private readonly DispatcherTimer _clockTimer = new DispatcherTimer();
     private readonly DispatcherTimer _resizeDebounce = new DispatcherTimer();
     private readonly string _captureDir;
     private int _lastResponsiveBucket = -1;
@@ -171,6 +175,29 @@ public partial class MainWindow : Window
 
     [DllImport("dwmapi.dll", PreserveSig = true)]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    [DllImport("kernel32.dll")]
+    private static extern ulong GetTickCount64();
+
+    private void RefreshTitleBarClocks()
+    {
+        try
+        {
+            if (_uptimeTitleText != null)
+            {
+                var up = TimeSpan.FromMilliseconds(GetTickCount64());
+                _uptimeTitleText.Text = Rules.FormatTaskManagerUptime(up);
+            }
+            if (_clockTitleText != null)
+            {
+                var now = DateTime.Now;
+                _clockTitleText.Text = now.ToString("HH:mm:ss");
+                if (_clockPillBorder != null)
+                    _clockPillBorder.ToolTip = now.ToString("dddd, dd/MM/yyyy — HH:mm:ss");
+            }
+        }
+        catch { }
+    }
 
     // Fix WPF WindowStyle.None maximizing behind Windows Taskbar (WM_GETMINMAXINFO -> rcWork!)
     private const int WM_GETMINMAXINFO = 0x0024;
@@ -326,6 +353,7 @@ public partial class MainWindow : Window
         Closed += (s, e) =>
         {
             _timer.Stop();
+            _clockTimer.Stop();
             _resizeDebounce.Stop();
             try { IslcTimerEngine.StopMonitor(); } catch { }
             try { _tray?.Dispose(); } catch { }
@@ -377,6 +405,14 @@ public partial class MainWindow : Window
             }
         };
         _timer.Start();
+
+        _clockTimer.Interval = TimeSpan.FromSeconds(1);
+        _clockTimer.Tick += (s, e) =>
+        {
+            if (IsVisible && WindowState != WindowState.Minimized)
+                RefreshTitleBarClocks();
+        };
+        _clockTimer.Start();
 
         Loaded += async (s, e) =>
         {
@@ -622,6 +658,78 @@ public partial class MainWindow : Window
         tbGrid.Children.Add(leftTitle);
 
         var winControls = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Stretch };
+
+        // Uptime Pill (Tempo de atividade do PC igual ao Gerenciador de Tarefas: d:HH:mm:ss)
+        var uptimeRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        uptimeRow.Children.Add(VectorIcons.Create("timer", _pal.Accent, 13));
+        if (!IsCompactViewport)
+        {
+            uptimeRow.Children.Add(new TextBlock
+            {
+                Text = "Ligado",
+                Foreground = _pal.TextMuted,
+                FontSize = 10.5,
+                Margin = new Thickness(5, 0, 4, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+        }
+        _uptimeTitleText = new TextBlock
+        {
+            Text = FormatTaskManagerUptime(TimeSpan.FromMilliseconds(GetTickCount64())),
+            Foreground = _pal.TextPrimary,
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(IsCompactViewport ? 4 : 0, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        uptimeRow.Children.Add(_uptimeTitleText);
+        var uptimePill = new Border
+        {
+            Background = _pal.SubSurfaceBg,
+            BorderBrush = _pal.Border,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(7),
+            Height = 28,
+            Padding = new Thickness(IsCompactViewport ? 6 : 8, 0, IsCompactViewport ? 6 : 8, 0),
+            Margin = new Thickness(0, 0, 6, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = "Tempo do computador ligado (igual ao Gerenciador de Tarefas — dias:horas:min:seg)",
+            Child = uptimeRow
+        };
+        WindowChrome.SetIsHitTestVisibleInChrome(uptimePill, true);
+        winControls.Children.Add(uptimePill);
+
+        // Live Clock Pill (Relógio local em tempo real com segundos: HH:mm:ss)
+        var clockRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        clockRow.Children.Add(VectorIcons.Create("clock", _pal.Accent, 13));
+        _clockTitleText = new TextBlock
+        {
+            Text = DateTime.Now.ToString("HH:mm:ss"),
+            Foreground = _pal.TextPrimary,
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(5, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        clockRow.Children.Add(_clockTitleText);
+        _clockPillBorder = new Border
+        {
+            Background = _pal.SubSurfaceBg,
+            BorderBrush = _pal.Border,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(7),
+            Height = 28,
+            Padding = new Thickness(IsCompactViewport ? 6 : 8, 0, IsCompactViewport ? 6 : 8, 0),
+            Margin = new Thickness(0, 0, 6, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = DateTime.Now.ToString("dddd, dd/MM/yyyy — HH:mm:ss"),
+            Child = clockRow
+        };
+        WindowChrome.SetIsHitTestVisibleInChrome(_clockPillBorder, true);
+        winControls.Children.Add(_clockPillBorder);
+
         winControls.Children.Add(MakeTitleBarUpdateButton());
         winControls.Children.Add(new Border
         {

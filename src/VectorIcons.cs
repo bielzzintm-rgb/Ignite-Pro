@@ -283,6 +283,14 @@ public static class VectorIcons
             case "search":
                 return "M11,3 A8,8 0 1,0 11,19 A8,8 0 1,0 11,3 Z M21,21 L16.65,16.65";
 
+            // Lucide: clock (Relógio ao vivo na barra superior)
+            case "clock":
+                return "M12,2 A10,10 0 1,0 12,22 A10,10 0 1,0 12,2 Z M12,6 V12 L16,14";
+
+            // Lucide: timer (Tempo de atividade / Uptime do computador)
+            case "timer":
+                return "M10,2 H14 M12,14 L15,11 M12,6 A8,8 0 1,0 12,22 A8,8 0 1,0 12,6 Z";
+
             default:
                 return "M12,2 A10,10 0 1,0 12,22 A10,10 0 1,0 12,2 Z";
         }

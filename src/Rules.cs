@@ -5,9 +5,9 @@ using System.Text.RegularExpressions;
 
 public static class Rules
 {
-    public const string AppVersion = "9.0.0.0";
+    public const string AppVersion = "9.0.1.0";
     public const string DisplayVersion = "9.0";
-    public const string CatalogVersion = "2026.12.29-r18";
+    public const string CatalogVersion = "2026.12.29-r19";
     public const string Plan = "366ba081-540b-41f0-8485-51edda278bc1";
 
     // Official Windows Power Plan & Subgroup GUIDs
@@ -317,6 +317,12 @@ public static class Rules
 
     public static string FormatGhz(double mhz) =>
         double.IsNaN(mhz) || mhz <= 0 ? "—" : (mhz / 1000.0).ToString("0.00") + " GHz";
+
+    public static string FormatTaskManagerUptime(TimeSpan up)
+    {
+        if (up < TimeSpan.Zero) up = TimeSpan.Zero;
+        return $"{up.Days}:{up.Hours:D2}:{up.Minutes:D2}:{up.Seconds:D2}";
+    }
 }
 
 public class BatchStep
