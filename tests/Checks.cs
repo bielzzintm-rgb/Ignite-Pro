@@ -241,6 +241,21 @@ class Checks
         Check(AllowedElevationActions.Contains("live_hags") && AllowedElevationActions.Contains("live_net_usb"),
             "Modo Live: Broker elevado autoriza apenas ações estritas live_hags e live_net_usb");
 
+        // --- Ignite Pro 8.0 Final Polish Tests ---
+        Check(Rules.AppVersion == "8.0.0.0" && Rules.DisplayVersion == "8.0",
+            "Versão 8.0: Metadados atualizados para Ignite Pro 8.0 (v8.0.0.0)");
+        Check(UpdateService.IsNewerVersion("7.0.5.3", "8.0.0.0") && !UpdateService.IsNewerVersion("8.0.0.0", "7.0.8.0"),
+            "Updater 8.0: Salta diretamente de qualquer versão anterior para a última release (v8.0.0.0)");
+        Check(SoftwareCatalogEngine.IsTrustedVendorInstallerUrl("https://drivers.amd.com/drivers/installer/26.20/whql/amd-setup.exe") &&
+              SoftwareCatalogEngine.IsTrustedVendorInstallerUrl("https://us.download.nvidia.com/nvapp/client/11.0/x64/NVIDIA_app_x64.exe") &&
+              !SoftwareCatalogEngine.IsTrustedVendorInstallerUrl("http://drivers.amd.com/setup.exe") &&
+              !SoftwareCatalogEngine.IsTrustedVendorInstallerUrl("https://evil.example.com/amd-setup.exe"),
+            "GPU Direto: Allowlist HTTPS estrita aprova apenas drivers.amd.com e us.download.nvidia.com");
+        var amdItem = SoftwareCatalogEngine.Catalog.First(x => x.Id == "gpu_amd_adrenalin");
+        var nvItem = SoftwareCatalogEngine.Catalog.First(x => x.Id == "gpu_nvidia_app");
+        Check(amdItem.IsDirectVendorInstaller && nvItem.IsDirectVendorInstaller && !amdItem.IsWebPortalOnly && !nvItem.IsWebPortalOnly,
+            "GPU Direto: AMD Adrenalin e NVIDIA App usam download e execução direta no app (sem abrir navegador)");
+
         Console.WriteLine($"\nTOTAL: {count} testes automatizados aprovados com sucesso!");
     }
 }
