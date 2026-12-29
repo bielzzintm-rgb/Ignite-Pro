@@ -138,7 +138,7 @@ public static class UpdateService
         var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(25) };
         // LGPD: Generic anonymous User-Agent with zero personal/machine identifiers!
         client.DefaultRequestHeaders.UserAgent.Clear();
-        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("IgnitePro-Updater", "7.0"));
+        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("IgnitePro-Updater", "8.0"));
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         return client;
     }
