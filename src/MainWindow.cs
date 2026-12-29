@@ -20,10 +20,10 @@ using Forms = System.Windows.Forms;
 using static Engine;
 using static Rules;
 
-[assembly: System.Reflection.AssemblyVersion("7.0.6.1")]
-[assembly: System.Reflection.AssemblyFileVersion("7.0.6.1")]
+[assembly: System.Reflection.AssemblyVersion("7.0.7.0")]
+[assembly: System.Reflection.AssemblyFileVersion("7.0.7.0")]
 [assembly: System.Reflection.AssemblyProduct("Ignite Pro")]
-[assembly: System.Reflection.AssemblyTitle("Ignite Pro 7.0 (v7.0.6.1)")]
+[assembly: System.Reflection.AssemblyTitle("Ignite Pro 7.0 (v7.0.7.0)")]
 
 public enum AppPage
 {
@@ -1311,6 +1311,7 @@ public partial class MainWindow : Window
             _theme = sh.theme;
             _page = sh.page;
             if (sh.page == AppPage.Settings) _settingsTab = 0;
+            if (sh.page == AppPage.Drivers) _driversSubTab = 0;
             if (sh.page == AppPage.EnergyCpu) await SampleTelemetryAsync();
             BuildShellAndDraw();
             UpdateLayout();
@@ -1446,6 +1447,29 @@ public partial class MainWindow : Window
         await Task.Delay(250);
         SaveVisualPngOf(drvProgDlg, Path.Combine(outDir, "33-Drivers-Instalando-AoVivo.png"));
         drvProgDlg.Close();
+
+        // Capture new Programas & Runtimes sub-tab inside Drivers + Live Software Installer modal
+        _theme = AppTheme.Dark;
+        _page = AppPage.Drivers;
+        _driversSubTab = 1;
+        _softCategory = "Todos";
+        BuildShellAndDraw();
+        UpdateLayout();
+        await Task.Delay(3200);
+        UpdateLayout();
+        SaveVisualPng(Path.Combine(outDir, "34-Drivers-Programas-Runtimes-Escuro.png"));
+
+        var demoSoftList = SoftwareCatalogEngine.Catalog
+            .Where(i => i.Id == "rt_vcredist_all" || i.Id == "rt_directx" || i.Id == "ut_winrar")
+            .ToList();
+        var softProgDlg = new SoftwareInstallProgressWindow(this, _pal, demoSoftList, previewOnly: true);
+        softProgDlg.Show();
+        softProgDlg.UpdateLayout();
+        await Task.Delay(250);
+        SaveVisualPngOf(softProgDlg, Path.Combine(outDir, "35-Drivers-Programas-Instalando-AoVivo.png"));
+        softProgDlg.Close();
+
+        _driversSubTab = 0;
         _settingsTab = 0;
     }
 
