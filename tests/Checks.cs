@@ -220,6 +220,27 @@ class Checks
               SoftwareCatalogEngine.BuildWingetInstallArgs("Discord.Discord").Contains("--exact --id \"Discord.Discord\" --source winget --silent"),
             "Programas & Runtimes: Bloqueia injeção de comando e gera argumentos winget oficiais seguros");
 
+        // --- Modo Live / Stream Rules Tests ---
+        var split12 = LiveStreamRules.ComputeCoreSplit(12);
+        Check(split12.GameCoreCount == 8 && split12.StreamCoreCount == 4 && split12.StreamAffinityMask == ((1L << 8) | (1L << 9) | (1L << 10) | (1L << 11)),
+            "Modo Live: Isolamento de CPU 12 threads separa 1–8 (Jogo) e 9–12 (Live/Auxiliares)");
+        var split8 = LiveStreamRules.ComputeCoreSplit(8);
+        Check(split8.GameCoreCount == 6 && split8.StreamCoreCount == 2 && split8.StreamAffinityMask == ((1L << 6) | (1L << 7)),
+            "Modo Live: Isolamento de CPU 8 threads separa 1–6 (Jogo) e 7–8 (Live/Auxiliares)");
+        Check(LiveStreamRules.IsProcessProtectedFromLiveTweaks("vgc") &&
+              LiveStreamRules.IsProcessProtectedFromLiveTweaks("VALORANT-Win64-Shipping") &&
+              LiveStreamRules.IsProcessProtectedFromLiveTweaks("EasyAntiCheat"),
+            "Modo Live: Blindagem absoluta protege Riot Vanguard, Valorant e anti-cheats");
+        Check(LiveStreamRules.HeavyAuxiliaryStreamProcesses.Contains("AISDK_server") &&
+              LiveStreamRules.HeavyAuxiliaryStreamProcesses.Contains("obs-browser-page"),
+            "Modo Live: Detecta AISDK_server (TikTok Studio) e obs-browser-page como auxiliares isoláveis");
+        var recAmd = LiveStreamRules.BuildRecommendations("AMD Radeon RX 6650 XT", 12, 24);
+        var recNv = LiveStreamRules.BuildRecommendations("NVIDIA GeForce RTX 4060", 12, 16);
+        Check(recAmd.EncoderText.Contains("AMD AMF") && recNv.EncoderText.Contains("NVENC"),
+            "Modo Live: Recomenda automaticamente AMD AMF / NVIDIA NVENC conforme a GPU real");
+        Check(AllowedElevationActions.Contains("live_hags") && AllowedElevationActions.Contains("live_net_usb"),
+            "Modo Live: Broker elevado autoriza apenas ações estritas live_hags e live_net_usb");
+
         Console.WriteLine($"\nTOTAL: {count} testes automatizados aprovados com sucesso!");
     }
 }
