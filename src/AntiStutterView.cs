@@ -111,8 +111,11 @@ public partial class MainWindow
             defBtn.Margin = new Thickness(0, 0, 8, 4);
             vBtns.Children.Add(defBtn);
             var islcBtn = MakeSecondaryButton("Configurar ISLC & Timer 0.50 ms →", () => Navigate(AppPage.MemoryCleaner), 28, 11, iconKey: "ram");
-            islcBtn.Margin = new Thickness(0, 0, 0, 4);
+            islcBtn.Margin = new Thickness(0, 0, 8, 4);
             vBtns.Children.Add(islcBtn);
+            var ovbBtn = MakeSecondaryButton("CPU Overboost Pro (Ryzen/Intel) →", () => Navigate(AppPage.CpuOverboost), 28, 11, iconKey: "zap");
+            ovbBtn.Margin = new Thickness(0, 0, 0, 4);
+            vBtns.Children.Add(ovbBtn);
             vSp.Children.Add(vBtns);
 
             var vCard = MakeCard(vSp, new Thickness(14, 11, 14, 10));
@@ -175,6 +178,29 @@ public partial class MainWindow
                     return r;
                 });
             }, "HAGS"), titleWidth: 225));
+        gSp.Children.Add(new Border { Height = 1, Background = _pal.Divider });
+
+        // GPU MSI Mode (estilo MSI_util_v3) + 1-Click Shader Cache Cleaner!
+        if (!string.IsNullOrEmpty(st.PrimaryGpuPnpId))
+        {
+            AddStutterToggle(gSp, "zap", "GPU MSI Mode + Prioridade Alta (Estilo MSI_util_v3)",
+                $"Placa: {st.PrimaryGpuName} • MSI: {(st.GpuMsiSupported ? "Ativo" : "Off")} • Prioridade Interrupção: {(st.GpuMsiHighPriority ? "Alta (3)" : "Padrão")}. Reduz latência DPC da GPU (requer reinício).",
+                st.GpuMsiHighPriority, "stutter_gpu_msi_mode", "Anti-Stutter Pro: GPU MSI Mode Prioridade Alta");
+        }
+
+        AddStutterToggle(gSp, "gamepad", "Mouse 1:1 Raw Input (Aceleração OFF)",
+            "Desativa 'Aprimorar precisão do ponteiro' no registro (MouseSpeed=0, Thresholds=0) para mira consistente no Valorant/CS2.",
+            st.MouseRawInputClean, "stutter_mouse_raw", "Anti-Stutter Pro: Mouse 1:1 Raw Input (Aceleração OFF)");
+
+        gSp.Children.Add(MakeSettingRow("broom", "Limpador de Cache de Shaders de GPU (AMD / DX / NVIDIA)",
+            $"Cache atual detectado: {st.ShaderCacheSizeMb:0.0} MB (DxCache / D3DSCache / GLCache). Limpa shaders corrompidos após atualizar driver de vídeo (sem UAC).",
+            MakeSecondaryButton("Limpar Shaders", () =>
+            {
+                var (cnt, mb) = AntiStutterEngine.CleanGpuShaderCaches();
+                _cachedAntiStutter = null;
+                NotifySuccess($"Limpeza concluída: {cnt} arquivo(s) de shader removidos ({mb:0.0} MB liberados). Na primeira partida o jogo recompilará os shaders limpos.", "Ignite Pro • Cache de Shaders");
+                BuildShellAndDraw(preserveScroll: true);
+            }, 30, 11.5, iconKey: "broom", variant: "accent"), titleWidth: 225));
 
         var gCard = MakeCard(gSp, new Thickness(15, 12, 15, 10));
         gCard.Margin = new Thickness(0, 0, 0, 12);

@@ -160,21 +160,48 @@ public partial class MainWindow
         netTools.Children.Add(bAntiStutter);
         _body.Children.Add(netTools);
 
+        // Smooth 60fps interpolated gauge animation (glides smoothly like Speedtest.net with zero twitch!)
+        double displayMbps = 0;
+        double targetMbps = 0;
+        string displayPhase = "PRONTO";
+        var smoothTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(22) };
+        smoothTimer.Tick += (s, e) =>
+        {
+            double diff = targetMbps - displayMbps;
+            if (Math.Abs(diff) < 0.05) displayMbps = targetMbps;
+            else displayMbps += diff * 0.22;
+            updDial(displayMbps, displayPhase);
+        };
+
         // Populate initial gauge/curve if we have a previous result
         if (_lastSpeedtest != null)
         {
+            displayMbps = targetMbps = _lastSpeedtest.DownloadMbps;
+            displayPhase = "DOWNLOAD";
             updDial(_lastSpeedtest.DownloadMbps, "DOWNLOAD");
             if (_lastSpeedtest.DownloadCurve.Count >= 2)
                 updCurve(_lastSpeedtest.DownloadCurve, Math.Max(50, _lastSpeedtest.DownloadCurve.Max() * 1.15));
         }
 
+        if (_speedtestRunning) smoothTimer.Start();
+        gaugeSp.Unloaded += (s, e) => smoothTimer.Stop();
+
+        string lastPhase = "";
         // Bind live updater delegates so RunSpeedtestFlowAsync updates in-place without redrawing!
         _speedtestLiveHandler = p =>
         {
             if (phaseBadge.Child is TextBlock pb) pb.Text = string.IsNullOrEmpty(p.EdgeServer) ? p.Phase : $"{p.Phase} • {p.EdgeServer}";
             progressTrack.Value = Math.Max(0, Math.Min(100, p.ProgressPercent));
             statusTxt.Text = p.StatusNote;
-            updDial(p.LiveMbps, p.Phase.ToUpperInvariant());
+
+            if (p.Phase != lastPhase)
+            {
+                if (p.Phase == "Download" || p.Phase == "Upload") _liveSpeedCurve.Clear();
+                lastPhase = p.Phase;
+            }
+            targetMbps = double.IsNaN(p.LiveMbps) ? 0 : Math.Max(0, p.LiveMbps);
+            displayPhase = p.Phase.ToUpperInvariant();
+            if (!smoothTimer.IsEnabled) updDial(targetMbps, displayPhase);
 
             if (!double.IsNaN(p.PingMs)) pingVal.Text = $"{p.PingMs:F0} ms";
             if (!double.IsNaN(p.JitterMs)) jitVal.Text = $"{p.JitterMs:F1} ms";
@@ -182,12 +209,12 @@ public partial class MainWindow
             if (!double.IsNaN(p.DownloadMbps)) dlVal.Text = $"{p.DownloadMbps:F1} Mbps";
             if (!double.IsNaN(p.UploadMbps)) ulVal.Text = $"{p.UploadMbps:F1} Mbps";
 
-            if (p.Phase == "Download" || p.Phase == "Upload")
+            if ((p.Phase == "Download" || p.Phase == "Upload") && p.LiveMbps > 0.1)
             {
                 _liveSpeedCurve.Add(p.LiveMbps);
-                if (_liveSpeedCurve.Count > 45) _liveSpeedCurve.RemoveAt(0);
+                if (_liveSpeedCurve.Count > 55) _liveSpeedCurve.RemoveAt(0);
                 if (_liveSpeedCurve.Count >= 2)
-                    updCurve(_liveSpeedCurve, Math.Max(25, _liveSpeedCurve.Max() * 1.2));
+                    updCurve(_liveSpeedCurve, Math.Max(25, _liveSpeedCurve.Max() * 1.18));
             }
             if (!double.IsNaN(p.LoadedDownloadPingMs) || !double.IsNaN(p.LoadedUploadPingMs))
             {

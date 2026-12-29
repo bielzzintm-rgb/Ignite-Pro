@@ -277,10 +277,10 @@ public partial class MainWindow
 
         // Toggle 3: Prioridade de Upload & USB (QoS)
         rightSp.Children.Add(MakeLiveToggleCard(
-            "Prioridade de Upload & USB (QoS)",
+            "Prioridade de Upload, Valorant & USB (QoS DSCP 46)",
             qosOn
-                ? "Política QoS DSCP ativa para TikTok Studio/OBS + USB/PCIe sem suspensão de energia."
-                : "Mantém o ping estável no jogo durante upload da live e evita queda de microfone/webcam USB.",
+                ? "Política QoS DSCP EF-46 ativa para TikTok Studio, OBS e Valorant + USB/PCIe sem suspensão de energia."
+                : "Prioriza pacotes da live e do Valorant (DSCP 46) mantendo ping estável e evitando quedas de microfone/webcam USB.",
             qosOn,
             on =>
             {
@@ -324,12 +324,26 @@ public partial class MainWindow
 
         var p1 = MakeRecPill("gpu", rec.EncoderText);
         var p2 = MakeRecPill("play", rec.QualityText);
-        var p3 = MakeRecPill("sparkle", rec.GameTipText);
+        string bitrateTip = _lastSpeedtest != null && _lastSpeedtest.UploadMbps > 2
+            ? $"Upload medido: {_lastSpeedtest.UploadMbps:0.0} Mbps → Bitrate seguro: {Math.Min(8000, Math.Max(2500, (int)(_lastSpeedtest.UploadMbps * 450)))} kbps (Bufferbloat {_lastSpeedtest.BufferbloatGrade})."
+            : rec.GameTipText;
+        var p3 = MakeRecPill("sparkle", bitrateTip);
         p1.Margin = new Thickness(3);
         p2.Margin = new Thickness(3);
         p3.Margin = new Thickness(3);
         recGrid.Children.Add(p1); recGrid.Children.Add(p2); recGrid.Children.Add(p3);
         recSp.Children.Add(recGrid);
+
+        var liveProBar = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
+        var bSpd = MakeSecondaryButton("Medir Upload & Bufferbloat (Speedtest) →", () => Navigate(AppPage.Speedtest), 28, 11, iconKey: "network", variant: "accent");
+        bSpd.Margin = new Thickness(0, 0, 8, 4);
+        liveProBar.Children.Add(bSpd);
+        var bCpuOvb = MakeSecondaryButton("CPU Overboost Pro (Ryzen/Intel) →", () => Navigate(AppPage.CpuOverboost), 28, 11, iconKey: "zap");
+        bCpuOvb.Margin = new Thickness(0, 0, 8, 4);
+        liveProBar.Children.Add(bCpuOvb);
+        var bAntiSt = MakeSecondaryButton("Anti-Stutter & MSI Mode GPU →", () => { _gamingSubTab = 1; Navigate(AppPage.GamingMode); }, 28, 11, iconKey: "gamepad");
+        liveProBar.Children.Add(bAntiSt);
+        recSp.Children.Add(liveProBar);
 
         _body.Children.Add(MakeCard(recSp, new Thickness(16, 13, 16, 13)));
     }

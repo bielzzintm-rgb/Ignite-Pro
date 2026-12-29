@@ -43,6 +43,12 @@ public class AntiStutterSnapshot
     public bool MenuShowDelayFast { get; set; }
     public bool VbsActive { get; set; }
     public int? ProcThrottleMinAc { get; set; }
+    public string PrimaryGpuName { get; set; } = "";
+    public string PrimaryGpuPnpId { get; set; } = "";
+    public bool GpuMsiSupported { get; set; }
+    public bool GpuMsiHighPriority { get; set; }
+    public bool MouseRawInputClean { get; set; }
+    public double ShaderCacheSizeMb { get; set; }
     public ValorantConfigReport Valorant { get; set; } = new ValorantConfigReport();
 }
 
@@ -79,7 +85,9 @@ public static class AntiStutterEngine
         "stutter_paging_exec",
         "stutter_ntfs_lastaccess",
         "stutter_tcp_nagle_off",
-        "stutter_menu_delay"
+        "stutter_menu_delay",
+        "stutter_gpu_msi_mode",
+        "stutter_mouse_raw"
     };
 
     public static bool IsValidTweakId(string id) =>
@@ -223,6 +231,28 @@ public static class AntiStutterEngine
                         string v = Convert.ToString(k?.GetValue("MenuShowDelay") ?? "400");
                         return int.TryParse(v, out int ms) && ms <= 20 ? "1" : "0";
                     }
+
+                case "stutter_gpu_msi_mode":
+                    {
+                        var (_, pnp) = FindPrimaryPciGpu();
+                        if (string.IsNullOrEmpty(pnp)) return "-";
+                        using (var kMsi = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Enum\{pnp}\Device Parameters\Interrupt Management\MessageSignaledInterruptProperties"))
+                        using (var kAff = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Enum\{pnp}\Device Parameters\Interrupt Management\Affinity Policy"))
+                        {
+                            bool msi = Convert.ToInt32(kMsi?.GetValue("MSISupported") ?? 0) == 1;
+                            int prio = Convert.ToInt32(kAff?.GetValue("DevicePriority") ?? 0);
+                            return (msi && prio == 3) ? "1" : "0";
+                        }
+                    }
+
+                case "stutter_mouse_raw":
+                    using (var k = Registry.CurrentUser.OpenSubKey(@"Control Panel\Mouse"))
+                    {
+                        string sp = Convert.ToString(k?.GetValue("MouseSpeed") ?? "1");
+                        string t1 = Convert.ToString(k?.GetValue("MouseThreshold1") ?? "6");
+                        string t2 = Convert.ToString(k?.GetValue("MouseThreshold2") ?? "10");
+                        return (sp == "0" && t1 == "0" && t2 == "0") ? "1" : "0";
+                    }
             }
         }
         catch { }
@@ -355,6 +385,29 @@ public static class AntiStutterEngine
                 case "stutter_menu_delay":
                     using (var k = Registry.CurrentUser.CreateSubKey(@"Control Panel\Desktop"))
                         k.SetValue("MenuShowDelay", enable ? "10" : "400", RegistryValueKind.String);
+                    return true;
+
+                case "stutter_gpu_msi_mode":
+                    {
+                        var (_, pnp) = FindPrimaryPciGpu();
+                        if (string.IsNullOrEmpty(pnp)) return false;
+                        using (var kMsi = Registry.LocalMachine.CreateSubKey($@"SYSTEM\CurrentControlSet\Enum\{pnp}\Device Parameters\Interrupt Management\MessageSignaledInterruptProperties"))
+                            kMsi?.SetValue("MSISupported", 1, RegistryValueKind.DWord);
+                        using (var kAff = Registry.LocalMachine.CreateSubKey($@"SYSTEM\CurrentControlSet\Enum\{pnp}\Device Parameters\Interrupt Management\Affinity Policy"))
+                        {
+                            if (enable) kAff?.SetValue("DevicePriority", 3, RegistryValueKind.DWord); // 3 = High
+                            else kAff?.DeleteValue("DevicePriority", false);
+                        }
+                        return true;
+                    }
+
+                case "stutter_mouse_raw":
+                    using (var k = Registry.CurrentUser.CreateSubKey(@"Control Panel\Mouse"))
+                    {
+                        k.SetValue("MouseSpeed", enable ? "0" : "1", RegistryValueKind.String);
+                        k.SetValue("MouseThreshold1", enable ? "0" : "6", RegistryValueKind.String);
+                        k.SetValue("MouseThreshold2", enable ? "0" : "10", RegistryValueKind.String);
+                    }
                     return true;
             }
         }
@@ -547,6 +600,17 @@ public static class AntiStutterEngine
             snap.TcpNagleDisabled = ReadState("stutter_tcp_nagle_off") == "1";
             snap.MenuShowDelayFast = ReadState("stutter_menu_delay") == "1";
             snap.ProcThrottleMinAc = PowerEngine.ReadSnapshot().ProcThrottleMinAc;
+            var (gName, gPnp) = FindPrimaryPciGpu();
+            snap.PrimaryGpuName = gName;
+            snap.PrimaryGpuPnpId = gPnp;
+            if (!string.IsNullOrEmpty(gPnp))
+            {
+                using (var kMsi = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Enum\{gPnp}\Device Parameters\Interrupt Management\MessageSignaledInterruptProperties"))
+                    snap.GpuMsiSupported = Convert.ToInt32(kMsi?.GetValue("MSISupported") ?? 0) == 1;
+                snap.GpuMsiHighPriority = ReadState("stutter_gpu_msi_mode") == "1";
+            }
+            snap.MouseRawInputClean = ReadState("stutter_mouse_raw") == "1";
+            snap.ShaderCacheSizeMb = MeasureShaderCacheSizeMb();
 
             try
             {
@@ -563,5 +627,93 @@ public static class AntiStutterEngine
         }
         catch { }
         return snap;
+    }
+
+    public static (string name, string pnpId) FindPrimaryPciGpu()
+    {
+        try
+        {
+            using (var s = new ManagementObjectSearcher("SELECT Name, PNPDeviceID FROM Win32_VideoController"))
+            {
+                string fallbackName = "", fallbackPnp = "";
+                foreach (ManagementObject o in s.Get())
+                {
+                    string name = (Convert.ToString(o["Name"]) ?? "").Trim();
+                    string pnp = (Convert.ToString(o["PNPDeviceID"]) ?? "").Trim();
+                    if (!pnp.StartsWith("PCI\\", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (name.IndexOf("NVIDIA", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        name.IndexOf("AMD", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        name.IndexOf("Radeon", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        name.IndexOf("GeForce", StringComparison.OrdinalIgnoreCase) >= 0)
+                        return (name, pnp);
+                    if (string.IsNullOrEmpty(fallbackPnp)) { fallbackName = name; fallbackPnp = pnp; }
+                }
+                return (fallbackName, fallbackPnp);
+            }
+        }
+        catch { return ("", ""); }
+    }
+
+    private static string[] GetShaderCacheDirs()
+    {
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string localLow = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData", "LocalLow");
+        return new[]
+        {
+            Path.Combine(local, "AMD", "DxCache"),
+            Path.Combine(local, "AMD", "GLCache"),
+            Path.Combine(local, "AMD", "VkCache"),
+            Path.Combine(local, "D3DSCache"),
+            Path.Combine(local, "NVIDIA", "DXCache"),
+            Path.Combine(local, "NVIDIA", "GLCache"),
+            Path.Combine(localLow, "NVIDIA", "PerDriverVersion", "DXCache"),
+            Path.Combine(localLow, "Intel", "ShaderCache")
+        };
+    }
+
+    public static double MeasureShaderCacheSizeMb()
+    {
+        long bytes = 0;
+        foreach (var dir in GetShaderCacheDirs())
+        {
+            try
+            {
+                if (!Directory.Exists(dir)) continue;
+                foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+                {
+                    try { bytes += new FileInfo(f).Length; } catch { }
+                }
+            }
+            catch { }
+        }
+        return Math.Round(bytes / (1024.0 * 1024.0), 1);
+    }
+
+    public static (int filesDeleted, double freedMb) CleanGpuShaderCaches()
+    {
+        int deleted = 0;
+        long freed = 0;
+        foreach (var dir in GetShaderCacheDirs())
+        {
+            try
+            {
+                if (!Directory.Exists(dir)) continue;
+                foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+                {
+                    try
+                    {
+                        var fi = new FileInfo(f);
+                        if ((fi.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                        long len = fi.Length;
+                        fi.Delete();
+                        deleted++;
+                        freed += len;
+                    }
+                    catch { } // Ignore locked in-use shader files cleanly
+                }
+            }
+            catch { }
+        }
+        return (deleted, Math.Round(freed / (1024.0 * 1024.0), 1));
     }
 }

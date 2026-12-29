@@ -29,6 +29,7 @@ public static class LiveStreamEngine
     private const string QosPolicyBaseReg = @"SOFTWARE\Policies\Microsoft\Windows\QoS";
     private const string QosLiveTikTokKey = QosPolicyBaseReg + @"\IgnitePro_Live_TikTok";
     private const string QosLiveObsKey = QosPolicyBaseReg + @"\IgnitePro_Live_OBS";
+    private const string QosLiveValorantKey = QosPolicyBaseReg + @"\IgnitePro_Live_Valorant";
 
     public static HashSet<string> HeavyAuxiliaryStreamProcesses => LiveStreamRules.HeavyAuxiliaryStreamProcesses;
     public static HashSet<string> KnownStreamingApps => LiveStreamRules.KnownStreamingApps;
@@ -98,9 +99,10 @@ public static class LiveStreamEngine
         {
             if (enable)
             {
-                // Create native Windows QoS DSCP (EF=46) policies for TikTok LIVE Studio & OBS upload packets
+                // Create native Windows QoS DSCP (EF=46) policies for TikTok LIVE Studio, OBS & Valorant packets
                 WriteQosPolicy(QosLiveTikTokKey, "TikTok LIVE Studio.exe", "46");
                 WriteQosPolicy(QosLiveObsKey, "obs64.exe", "46");
+                WriteQosPolicy(QosLiveValorantKey, "VALORANT-Win64-Shipping.exe", "46");
 
                 // Disable USB Selective Suspend & PCIe ASPM on active AC scheme (prevents mic/cam dropouts & NIC micro-stutter)
                 var active = PowerEngine.GetActiveSchemeGuid();
@@ -111,6 +113,7 @@ public static class LiveStreamEngine
             {
                 try { Registry.LocalMachine.DeleteSubKeyTree(QosLiveTikTokKey, false); } catch { }
                 try { Registry.LocalMachine.DeleteSubKeyTree(QosLiveObsKey, false); } catch { }
+                try { Registry.LocalMachine.DeleteSubKeyTree(QosLiveValorantKey, false); } catch { }
             }
             return true;
         }

@@ -20,10 +20,10 @@ using Forms = System.Windows.Forms;
 using static Engine;
 using static Rules;
 
-[assembly: System.Reflection.AssemblyVersion("9.0.2.0")]
-[assembly: System.Reflection.AssemblyFileVersion("9.0.2.0")]
+[assembly: System.Reflection.AssemblyVersion("9.1.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("9.1.0.0")]
 [assembly: System.Reflection.AssemblyProduct("Ignite Pro")]
-[assembly: System.Reflection.AssemblyTitle("Ignite Pro 9.0 (v9.0.2.0)")]
+[assembly: System.Reflection.AssemblyTitle("Ignite Pro 9.1 (v9.1.0.0)")]
 [assembly: System.Reflection.AssemblyCompany("Ignite Pro Open Source Project")]
 [assembly: System.Reflection.AssemblyDescription("Otimizador de desempenho, telemetria e central gamer open-source para Windows 10/11 (x64)")]
 [assembly: System.Reflection.AssemblyCopyright("Copyright (c) Ignite Pro Contributors (MIT License)")]
@@ -47,8 +47,9 @@ public enum AppPage
     WindowsRepair = 13,
     ScriptRunner = 14,
     Defender = 15,
-    History = 16,
-    Settings = 17
+    CpuOverboost = 16,
+    History = 17,
+    Settings = 18
 }
 
 public partial class MainWindow : Window
@@ -82,6 +83,7 @@ public partial class MainWindow : Window
             (AppPage.WindowsRepair, "wrench", "Reparo do Windows"),
             (AppPage.ScriptRunner, "terminal", "Scripts (.ps1/.bat)"),
             (AppPage.Defender, "shield", "Windows Defender"),
+            (AppPage.CpuOverboost, "zap", "CPU Overboost"),
             (AppPage.History, "history", "Histórico"),
             (AppPage.Settings, "settings", "Configurações")
         })
@@ -129,6 +131,10 @@ public partial class MainWindow : Window
     private bool _sidebarCollapsed;
     private bool _gameAutoPauseActive;
     private string _activeGameDetected = "";
+    private bool _autoGameBoostEnabled;
+    private bool _autoGameBoostActive;
+    private bool _autoGameBoostStartedIslc;
+    private string _autoBoostedGameName = "";
 
     private double EffectiveWidth => ActualWidth > 100 ? ActualWidth : Width;
     private int GetResponsiveBucket(double w) => w < 740 ? 0 : (w < 920 ? 1 : (w < 1160 ? 2 : 3));
@@ -179,6 +185,82 @@ public partial class MainWindow : Window
 
     [DllImport("kernel32.dll")]
     private static extern ulong GetTickCount64();
+
+    [DllImport("psapi.dll")]
+    private static extern bool EmptyWorkingSet(IntPtr hProcess);
+
+    private void TrimSelfMemoryForTray()
+    {
+        try
+        {
+            _cachedDrivers = null;
+            _cachedServices = null;
+            _cachedAntiStutter = null;
+            GC.Collect(2, GCCollectionMode.Optimized, false);
+            EmptyWorkingSet(Process.GetCurrentProcess().Handle);
+        }
+        catch { }
+    }
+
+    private void TickAutoGameBoost()
+    {
+        if (!_autoGameBoostEnabled) return;
+        try
+        {
+            var runningGame = DetectRunningLibraryOrCompetitiveGame();
+            if (!string.IsNullOrEmpty(runningGame) && !_autoGameBoostActive)
+            {
+                _autoGameBoostActive = true;
+                _autoBoostedGameName = runningGame;
+                if (!IslcTimerEngine.GetStatus().MonitorRunning)
+                {
+                    IslcTimerEngine.StartMonitor(IslcTimerEngine.Config);
+                    _autoGameBoostStartedIslc = true;
+                }
+                ProcessManager.SilenceBackgroundAppsForGaming(new HashSet<int> { Process.GetCurrentProcess().Id });
+            }
+            else if (string.IsNullOrEmpty(runningGame) && _autoGameBoostActive)
+            {
+                _autoGameBoostActive = false;
+                _autoBoostedGameName = "";
+                ProcessManager.RestoreAllModifiedProcesses();
+                if (_autoGameBoostStartedIslc)
+                {
+                    IslcTimerEngine.StopMonitor();
+                    _autoGameBoostStartedIslc = false;
+                }
+            }
+        }
+        catch { }
+    }
+
+    private static string DetectRunningLibraryOrCompetitiveGame()
+    {
+        try
+        {
+            var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "VALORANT-Win64-Shipping", "cs2", "FortniteClient-Win64-Shipping",
+                "r5apex", "Overwatch", "RainbowSix", "League of Legends", "cod"
+            };
+            foreach (var gp in GameProfileManager.LoadAllProfiles())
+            {
+                if (!string.IsNullOrWhiteSpace(gp.ExePath))
+                    targets.Add(Path.GetFileNameWithoutExtension(gp.ExePath));
+            }
+            foreach (var p in Process.GetProcesses())
+            {
+                try
+                {
+                    if (targets.Contains(p.ProcessName)) return p.ProcessName;
+                }
+                catch { }
+                finally { p.Dispose(); }
+            }
+        }
+        catch { }
+        return "";
+    }
 
     private void RefreshTitleBarClocks()
     {
@@ -324,7 +406,7 @@ public partial class MainWindow : Window
     public MainWindow(string captureDir = null)
     {
         _captureDir = captureDir;
-        Title = "Ignite Pro 9.0 — PC System Optimizer";
+        Title = "Ignite Pro 9.1 — PC System Optimizer";
         var wa = SystemParameters.WorkArea;
         Width = string.IsNullOrEmpty(_captureDir) ? Math.Min(1260, Math.Max(780, Math.Floor(wa.Width * 0.92))) : 1260;
         Height = string.IsNullOrEmpty(_captureDir) ? Math.Min(736, Math.Max(560, Math.Floor(wa.Height * 0.92))) : 736;
@@ -356,7 +438,10 @@ public partial class MainWindow : Window
         StateChanged += (s, e) =>
         {
             if (WindowState == WindowState.Minimized && IsLoaded && string.IsNullOrEmpty(_captureDir))
+            {
                 Hide();
+                TrimSelfMemoryForTray();
+            }
             UpdateWindowFramePadding();
         };
         Closing += (s, e) =>
@@ -416,7 +501,9 @@ public partial class MainWindow : Window
         _timer.Tick += async (s, e) =>
         {
             await SampleTelemetryAsync();
-            if (LiveStreamEngine.LiveModeActive && _liveTameAuxiliaries && (++livePollTick % 4 == 0))
+            if (++livePollTick % 2 == 0)
+                TickAutoGameBoost();
+            if (LiveStreamEngine.LiveModeActive && _liveTameAuxiliaries && (livePollTick % 4 == 0))
             {
                 try { LiveStreamEngine.ApplyLiveCoreIsolation(true); } catch { }
             }
@@ -471,6 +558,7 @@ public partial class MainWindow : Window
             _notifications = !File.Exists(PrefPath("nonotify"));
             _gamerAutoRedTheme = !File.Exists(PrefPath("nogamerred"));
             _autoCheckUpdatesOnStart = !File.Exists(PrefPath("noautoupdate"));
+            _autoGameBoostEnabled = File.Exists(PrefPath("autogameboost"));
 
             if (Engine.GamerModeActive)
             {
@@ -673,7 +761,7 @@ public partial class MainWindow : Window
         string titleSuffix = Engine.GamerModeActive
             ? (IsUltraCompactViewport ? "" : " (Modo Gamer)")
             : (_theme == AppTheme.Gamer && !IsUltraCompactViewport ? " (Gamer)" : "");
-        string titleBase = IsCompactViewport ? "Ignite Pro 9.0" : "Ignite Pro 9.0 — PC System Optimizer";
+        string titleBase = IsCompactViewport ? "Ignite Pro 9.1" : "Ignite Pro 9.1 — PC System Optimizer";
         _titleBarText = new TextBlock
         {
             Text = titleBase + titleSuffix,
@@ -976,6 +1064,7 @@ public partial class MainWindow : Window
             case AppPage.WindowsRepair: BuildWindowsRepairPage(); break;
             case AppPage.ScriptRunner: BuildScriptRunnerPage(); break;
             case AppPage.Defender: BuildDefenderPage(); break;
+            case AppPage.CpuOverboost: BuildCpuOverboostPage(); break;
             case AppPage.History: BuildHistoryPage(); break;
             case AppPage.Settings: BuildSettingsPage(); break;
         }
@@ -1667,6 +1756,15 @@ public partial class MainWindow : Window
             UpdateLayout();
             SaveVisualPng(Path.Combine(outDir, sh.file));
         }
+
+        // Capture v9.1 optional CPU Overboost Pro tab in Controle!
+        _theme = AppTheme.Dark;
+        _page = AppPage.CpuOverboost;
+        BuildShellAndDraw();
+        UpdateLayout();
+        await Task.Delay(500);
+        UpdateLayout();
+        SaveVisualPng(Path.Combine(outDir, "45-CpuOverboost-Controle-Escuro.png"));
 
         // Capture v9.0 Gaming > Anti-Stutter & Registro Pro sub-tab!
         _theme = AppTheme.Gamer;

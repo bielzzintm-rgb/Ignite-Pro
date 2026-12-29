@@ -23,6 +23,7 @@ if (-not $makensis) { throw "NSIS 3 (makensis.exe) não encontrado." }
 Write-Host "[1/5] Limpando binários antigos..." -ForegroundColor Cyan
 Remove-Item -LiteralPath ".\IgnitePro.exe" -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath ".\IgnitePro-9.0-Setup-x64.exe" -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath ".\IgnitePro-9.1-Setup-x64.exe" -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath ".\bin" -Recurse -Force -ErrorAction SilentlyContinue
 
 Write-Host "[2/5] Executando suíte de testes automatizados (.NET 10)..." -ForegroundColor Cyan
@@ -40,4 +41,4 @@ Write-Host "[4/5] Empacotando instalador NSIS 3 Unicode x64 (UTF-8)..." -Foregro
 if ($LASTEXITCODE -ne 0) { throw "Falha ao compilar instalador NSIS!" }
 
 Write-Host "[5/5] Verificando integridade SHA-256..." -ForegroundColor Cyan
-Get-FileHash .\IgnitePro.exe, .\IgnitePro-9.0-Setup-x64.exe -Algorithm SHA256 | Format-Table Algorithm, Hash, Path -AutoSize
+Get-FileHash .\IgnitePro.exe, .\IgnitePro-9.1-Setup-x64.exe -Algorithm SHA256 | Format-Table Algorithm, Hash, Path -AutoSize

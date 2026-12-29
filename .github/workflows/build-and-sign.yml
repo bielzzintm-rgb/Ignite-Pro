@@ -74,16 +74,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "NSIS build failed with exit code $LASTEXITCODE" }
           Pop-Location
 
-          Copy-Item "out/nsis-stage/IgnitePro-9.0-Setup-x64.exe" "out/setup/IgnitePro-9.0-Setup-x64.exe" -Force
+          Copy-Item "out/nsis-stage/IgnitePro-9.1-Setup-x64.exe" "out/setup/IgnitePro-9.1-Setup-x64.exe" -Force
 
       - name: Generate unsigned SHA-256 verification report
         shell: pwsh
         run: |
           $appHash = (Get-FileHash "out/app/IgnitePro.exe" -Algorithm SHA256).Hash
-          $setupHash = (Get-FileHash "out/setup/IgnitePro-9.0-Setup-x64.exe" -Algorithm SHA256).Hash
+          $setupHash = (Get-FileHash "out/setup/IgnitePro-9.1-Setup-x64.exe" -Algorithm SHA256).Hash
           @(
             "$appHash  IgnitePro.exe"
-            "$setupHash  IgnitePro-9.0-Setup-x64.exe"
+            "$setupHash  IgnitePro-9.1-Setup-x64.exe"
           ) | Set-Content -Path "out/SHA256-unsigned.txt" -Encoding ASCII
           Get-Content "out/SHA256-unsigned.txt"
 
@@ -100,7 +100,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ignitepro-setup-unsigned
-          path: out/setup/IgnitePro-9.0-Setup-x64.exe
+          path: out/setup/IgnitePro-9.1-Setup-x64.exe
           if-no-files-found: error
 
   sign-app-and-repack-installer:
@@ -158,7 +158,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "NSIS build failed with exit code $LASTEXITCODE" }
           Pop-Location
 
-          Copy-Item "out/nsis-signed-stage/IgnitePro-9.0-Setup-x64.exe" "out/signed-ready/IgnitePro-9.0-Setup-x64.exe" -Force
+          Copy-Item "out/nsis-signed-stage/IgnitePro-9.1-Setup-x64.exe" "out/signed-ready/IgnitePro-9.1-Setup-x64.exe" -Force
 
       - name: Upload signed IgnitePro.exe artifact
         uses: actions/upload-artifact@v4
@@ -172,7 +172,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ignitepro-setup-for-signing
-          path: out/signed-ready/IgnitePro-9.0-Setup-x64.exe
+          path: out/signed-ready/IgnitePro-9.1-Setup-x64.exe
           if-no-files-found: error
 
   sign-installer-and-publish:
@@ -202,18 +202,18 @@ jobs:
       - name: Verify installer signature & generate signed SHA256.txt
         shell: pwsh
         run: |
-          $setup = Get-ChildItem -Path "signed-setup" -Filter "IgnitePro-9.0-Setup-x64.exe" -Recurse | Select-Object -First 1
+          $setup = Get-ChildItem -Path "signed-setup" -Filter "IgnitePro-9.1-Setup-x64.exe" -Recurse | Select-Object -First 1
           if (-not $setup) { throw "Signed installer not found." }
           $sig = Get-AuthenticodeSignature $setup.FullName
           Write-Host "Installer signature status: $($sig.Status) | Signer: $($sig.SignerCertificate.Subject)"
           if ($sig.Status -ne 'Valid') { throw "Invalid installer signature status: $($sig.Status)" }
 
-          Copy-Item $setup.FullName "final-release/IgnitePro-9.0-Setup-x64.exe" -Force
+          Copy-Item $setup.FullName "final-release/IgnitePro-9.1-Setup-x64.exe" -Force
           $appHash = (Get-FileHash "final-release/IgnitePro.exe" -Algorithm SHA256).Hash
-          $setupHash = (Get-FileHash "final-release/IgnitePro-9.0-Setup-x64.exe" -Algorithm SHA256).Hash
+          $setupHash = (Get-FileHash "final-release/IgnitePro-9.1-Setup-x64.exe" -Algorithm SHA256).Hash
           @(
             "$appHash  IgnitePro.exe"
-            "$setupHash  IgnitePro-9.0-Setup-x64.exe"
+            "$setupHash  IgnitePro-9.1-Setup-x64.exe"
           ) | Set-Content -Path "final-release/SHA256.txt" -Encoding ASCII
           Get-Content "final-release/SHA256.txt"
 
@@ -231,7 +231,7 @@ jobs:
           tag_name: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.release_tag }}
           files: |
             final-release/IgnitePro.exe
-            final-release/IgnitePro-9.0-Setup-x64.exe
+            final-release/IgnitePro-9.1-Setup-x64.exe
             final-release/SHA256.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

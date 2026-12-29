@@ -250,7 +250,7 @@ public partial class MainWindow
             .ToList();
 
         string msg =
-            "A Otimização Completa do Ignite Pro 8.0 integra tudo em uma única sequência segura:\n\n" +
+            "A Otimização Completa do Ignite Pro 9.1 integra tudo em uma única sequência segura:\n\n" +
             "• Limpeza de arquivos temporários do usuário (%TEMP%)\n" +
             "• Limpeza inteligente de Memória RAM (Working Sets ociosos)\n" +
             "• Modo de Jogo do Windows ativado\n" +
@@ -262,7 +262,7 @@ public partial class MainWindow
                 : "• Apps Bloatware: ✓ Nenhum pendente\n") +
             "\nItens já aplicados são pulados automaticamente. Store, Defender, WebView2 e seus arquivos pessoais permanecem 100% protegidos.";
 
-        if (!AskConfirm(msg, "Ignite Pro 8.0 • Otimização Completa", "Executar Otimização Completa"))
+        if (!AskConfirm(msg, "Ignite Pro 9.1 • Otimização Completa", "Executar Otimização Completa"))
             return;
 
         // Phase 1: Instant 0-UAC safe optimizations (Temp Cleanup + RAM Trim + Windows Game Mode)
@@ -704,11 +704,20 @@ public partial class MainWindow
                 RunSingleTask("DNS Gamer", () => Engine.Change("dns:" + _snap.ActiveAdapterName, target, "DNS " + target + " (" + _snap.ActiveAdapterName + ")"));
         });
         var islcSt = IslcTimerEngine.GetStatus();
-        var opt4 = MakeGamerOptActionCard("zap", "Anti-Stutter & ISLC", islcSt.MonitorRunning ? $"Timer ativo: {islcSt.CurrentTimerMs:0.00} ms" : "Resolver microtravamentos no Valorant", "Abrir", () =>
-        {
-            _gamingSubTab = 1;
-            BuildShellAndDraw();
-        });
+        var opt4 = MakeGamerOptToggleCard("rocket", "Auto-Boost (Ao Abrir Jogo)",
+            _autoGameBoostActive ? $"Boost automático ativo: {_autoBoostedGameName}" : "Ativa ISLC 0.50ms + EcoQoS ao detectar jogo e restaura ao fechar",
+            _autoGameBoostEnabled, on =>
+            {
+                _autoGameBoostEnabled = on;
+                try
+                {
+                    if (on) File.WriteAllText(PrefPath("autogameboost"), "1");
+                    else File.Delete(PrefPath("autogameboost"));
+                }
+                catch { }
+                Notify(on ? "Auto-Game Boost ativado! Ao abrir Valorant/jogos da biblioteca, ISLC 0.50ms e EcoQoS ativam sozinhos." : "Auto-Game Boost desativado.");
+                BuildShellAndDraw(preserveScroll: true);
+            });
         opt1.Margin = new Thickness(4); opt2.Margin = new Thickness(4); opt3.Margin = new Thickness(4); opt4.Margin = new Thickness(4);
         optGrid.Children.Add(opt1); optGrid.Children.Add(opt2); optGrid.Children.Add(opt3); optGrid.Children.Add(opt4);
         _body.Children.Add(optGrid);

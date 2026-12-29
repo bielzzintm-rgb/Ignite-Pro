@@ -441,6 +441,12 @@ public static class Engine
             {
                 return DefenderEngine.ExecuteElevatedExclusion(a[3], add: a[2] == "add") ? 0 : 1;
             }
+            if (action == "cpu_overboost" && a.Length >= 3)
+            {
+                string mode = a[2];
+                string csv = a.Length >= 4 ? a[3] : "";
+                return CpuOverboostEngine.ExecuteElevatedPresetOrCustom(mode, csv) ? 0 : 1;
+            }
         }
         catch { }
         return 1;
@@ -570,7 +576,8 @@ public static class Engine
         }
         else if (AntiStutterEngine.IsValidTweakId(key))
         {
-            if (key.Equals("stutter_menu_delay", StringComparison.OrdinalIgnoreCase))
+            if (key.Equals("stutter_menu_delay", StringComparison.OrdinalIgnoreCase) ||
+                key.Equals("stutter_mouse_raw", StringComparison.OrdinalIgnoreCase))
                 AntiStutterEngine.ExecuteElevatedTweak(key, newVal);
             else
                 Elevate("stutter_tweak", key, newVal);

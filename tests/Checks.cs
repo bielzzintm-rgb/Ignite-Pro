@@ -241,11 +241,16 @@ class Checks
         Check(AllowedElevationActions.Contains("live_hags") && AllowedElevationActions.Contains("live_net_usb"),
             "Modo Live: Broker elevado autoriza apenas ações estritas live_hags e live_net_usb");
 
-        // --- Ignite Pro 9.0 Complete Audit & New Features Tests ---
-        Check(Rules.AppVersion == "9.0.2.0" && Rules.DisplayVersion == "9.0",
-            "Versão 9.0: Metadados atualizados para Ignite Pro 9.0 (" + Rules.AppVersion + ")");
-        Check(UpdateService.IsNewerVersion("8.0.2.0", "9.0.2.0") && UpdateService.IsNewerVersion("9.0.1.0", "9.0.2.0") && !UpdateService.IsNewerVersion("9.0.2.0", "9.0.1.0"),
-            "Updater 9.0: Atualiza diretamente da v8.0.2.0 ou v9.0.1.0 para v9.0.2.0 sem downgrade");
+        // --- Ignite Pro 9.1 Complete Audit & Pro Features Tests ---
+        Check(Rules.AppVersion == "9.1.0.0" && Rules.DisplayVersion == "9.1",
+            "Versão 9.1: Metadados atualizados para Ignite Pro 9.1 (" + Rules.AppVersion + ")");
+        Check(UpdateService.IsNewerVersion("8.0.2.0", "9.1.0.0") && UpdateService.IsNewerVersion("9.0.2.0", "9.1.0.0") && !UpdateService.IsNewerVersion("9.1.0.0", "9.0.2.0"),
+            "Updater 9.1: Atualiza diretamente da v8.0.2.0 ou v9.0.2.0 para v9.1.0.0 sem downgrade");
+        Check(AllowedElevationActions.Contains("cpu_overboost"),
+            "Broker v9.1: Autoriza estritamente ação opcional cpu_overboost (zero kernel driver)");
+        var cleanReq = SpeedtestEngine.CreateNoCacheGet("https://speed.cloudflare.com/__down?bytes=10000000");
+        Check(cleanReq.RequestUri.Query == "?bytes=10000000" && cleanReq.Headers.CacheControl.NoCache,
+            "Speedtest v9.1: URL limpa ?bytes=10000000 + Cache-Control: no-cache (evita HTTP 403 Forbidden)");
         Check(Rules.FormatTaskManagerUptime(new TimeSpan(2, 4, 7, 9)) == "2:04:07:09" &&
               Rules.FormatTaskManagerUptime(new TimeSpan(0, 0, 5, 3)) == "0:00:05:03",
             "Barra Superior v9.0.1: Formatação do Uptime igual ao Gerenciador de Tarefas (d:HH:mm:ss)");

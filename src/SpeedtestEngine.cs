@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -45,16 +47,55 @@ public class SpeedtestResult
 }
 
 /// <summary>
-/// Real multi-stream Internet Speedtest Engine (Speedtest-style) powered by Cloudflare Edge
+/// Streaming HttpContent that writes 64 KB chunks continuously and reports real bytes sent
+/// in real time — eliminating the sawtooth 0 -> spike -> 0 oscillation during Upload tests.
+/// </summary>
+internal sealed class ContinuousUploadContent : HttpContent
+{
+    private readonly byte[] _block;
+    private readonly int _totalBytes;
+    private readonly Action<int> _onBytesSent;
+    private readonly CancellationToken _ct;
+
+    public ContinuousUploadContent(byte[] sharedBlock, int totalBytes, Action<int> onBytesSent, CancellationToken ct)
+    {
+        _block = sharedBlock;
+        _totalBytes = totalBytes;
+        _onBytesSent = onBytesSent;
+        _ct = ct;
+        Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+    }
+
+    protected override async Task SerializeToStreamAsync(Stream stream, TransportContext context)
+    {
+        int remaining = _totalBytes;
+        while (remaining > 0 && !_ct.IsCancellationRequested)
+        {
+            int n = Math.Min(_block.Length, remaining);
+            await stream.WriteAsync(_block, 0, n, _ct).ConfigureAwait(false);
+            remaining -= n;
+            _onBytesSent?.Invoke(n);
+        }
+    }
+
+    protected override bool TryComputeLength(out long length)
+    {
+        length = _totalBytes;
+        return true;
+    }
+}
+
+/// <summary>
+/// Real multi-stream Internet Speedtest Engine (v9.1 Smooth Edition) powered by Cloudflare Edge
 /// (https://speed.cloudflare.com/__down & /__up).
+/// - Uses clean ?bytes= URLs + Cache-Control: no-cache (fixes HTTP 403 Forbidden from extra query params!).
+/// - Uses continuous 64 KB streaming upload + 1.4s sliding-window EMA smoothing for rock-steady readings.
 /// - 100% on-demand (zero background traffic, LGPD compliant, zero API keys).
-/// - Measures Idle Ping, Jitter (RFC 3550), Packet Loss, Multi-Stream Download, Multi-Stream Upload,
-///   and Loaded Ping (Bufferbloat grade A+..F) for competitive FPS (Valorant / CS2).
 /// </summary>
 public static class SpeedtestEngine
 {
     private const string PingUrl = "https://speed.cloudflare.com/__down?bytes=0";
-    private const string DownChunkUrl = "https://speed.cloudflare.com/__down?bytes=15000000";
+    private const string DownChunkUrl = "https://speed.cloudflare.com/__down?bytes=10000000";
     private const string UpUrl = "https://speed.cloudflare.com/__up";
 
     private static readonly Dictionary<string, string> EdgeLocations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -122,13 +163,20 @@ public static class SpeedtestEngine
         return "Latência ou jitter elevados — prefira cabo de rede (Ethernet) e teste o DNS Cloudflare (1.1.1.1).";
     }
 
+    public static HttpRequestMessage CreateNoCacheGet(string url)
+    {
+        var req = new HttpRequestMessage(HttpMethod.Get, url);
+        req.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true, NoStore = true };
+        return req;
+    }
+
     public static async Task<SpeedtestResult> RunAsync(IProgress<SpeedtestProgress> progress, CancellationToken ct)
     {
         var result = new SpeedtestResult();
 #if NETFRAMEWORK
         try { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | (SecurityProtocolType)12288; }
         catch { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12; }
-        try { ServicePointManager.DefaultConnectionLimit = Math.Max(16, ServicePointManager.DefaultConnectionLimit); } catch { }
+        try { ServicePointManager.DefaultConnectionLimit = Math.Max(24, ServicePointManager.DefaultConnectionLimit); } catch { }
 #endif
 
         var state = new SpeedtestProgress { Phase = "Ping", ProgressPercent = 2, StatusNote = "Conectando ao servidor mais próximo…" };
@@ -136,20 +184,22 @@ public static class SpeedtestEngine
 
         try
         {
-            using (var client = new HttpClient { Timeout = TimeSpan.FromSeconds(25) })
+            using (var handler = new HttpClientHandler { AutomaticDecompression = DecompressionMethods.None })
+            using (var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(25) })
             {
-                client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "IgnitePro-Speedtest/9.0");
+                client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "IgnitePro-Speedtest/9.1");
                 client.DefaultRequestHeaders.ConnectionClose = false;
 
                 // ==================== PHASE 1: IDLE PING, JITTER & LOSS ====================
                 var pingSamples = new List<double>();
-                int attempts = 12;
+                int attempts = 10;
                 int failed = 0;
 
-                // Warm-up TLS connection (not counted in ping average)
+                // Warm-up TLS handshake (clean URL, not counted in ping average)
                 try
                 {
-                    using (var warm = await client.GetAsync(PingUrl + "&w=0", ct))
+                    using (var req = CreateNoCacheGet(PingUrl))
+                    using (var warm = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct))
                     {
                         if (warm.Headers.TryGetValues("CF-Ray", out var rayVals))
                             state.EdgeServer = ParseEdgeFromCfRay(rayVals.FirstOrDefault());
@@ -163,7 +213,8 @@ public static class SpeedtestEngine
                     var sw = Stopwatch.StartNew();
                     try
                     {
-                        using (var resp = await client.GetAsync($"{PingUrl}&p={i}&t={Stopwatch.GetTimestamp()}", ct))
+                        using (var req = CreateNoCacheGet(PingUrl))
+                        using (var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct))
                         {
                             sw.Stop();
                             if (resp.IsSuccessStatusCode)
@@ -182,10 +233,10 @@ public static class SpeedtestEngine
                     state.PingMs = pingSamples.Count > 0 ? pingSamples.Average() : double.NaN;
                     state.JitterMs = ComputeJitterMs(pingSamples);
                     state.PacketLossPercent = 100.0 * failed / (i + 1);
-                    state.ProgressPercent = 5 + (20.0 * (i + 1) / attempts);
+                    state.ProgressPercent = 5 + (15.0 * (i + 1) / attempts);
                     state.StatusNote = $"Medindo Ping & Jitter ({i + 1}/{attempts}) • {state.EdgeServer}";
                     progress?.Report(Clone(state));
-                    await Task.Delay(55, ct);
+                    await Task.Delay(50, ct);
                 }
 
                 if (pingSamples.Count == 0)
@@ -202,6 +253,7 @@ public static class SpeedtestEngine
 
                 // ==================== PHASE 2: MULTI-STREAM DOWNLOAD + LOADED PING ====================
                 state.Phase = "Download";
+                state.LiveMbps = 0;
                 state.StatusNote = $"Testando Download multi-conexão em {result.EdgeServer}…";
                 progress?.Report(Clone(state));
 
@@ -212,7 +264,7 @@ public static class SpeedtestEngine
                 state.DownloadMbps = dlResult.mbps;
                 state.LoadedDownloadPingMs = dlResult.loadedPingMs;
 
-                // ==================== PHASE 3: MULTI-STREAM UPLOAD + LOADED PING ====================
+                // ==================== PHASE 3: CONTINUOUS STREAMING UPLOAD + LOADED PING ====================
                 state.Phase = "Upload";
                 state.LiveMbps = 0;
                 state.StatusNote = $"Testando Upload multi-conexão em {result.EdgeServer}…";
@@ -257,34 +309,44 @@ public static class SpeedtestEngine
     private static async Task<(double mbps, double loadedPingMs, List<double> curve)> MeasureDownloadAsync(
         HttpClient client, SpeedtestProgress state, IProgress<SpeedtestProgress> progress, CancellationToken ct)
     {
-        const int durationMs = 6000;
-        const int warmupMs = 650;
+        const int durationMs = 7000;
+        const int warmupMs = 800;
+        const long windowMs = 1400; // 1.4s sliding window -> ultra-smooth, zero jitter!
         long totalBytes = 0;
         long measuredBytes = 0;
         var curve = new List<double>();
         var loadedPings = new List<double>();
+        var history = new Queue<(long ms, long bytes)>();
 
         using (var phaseCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
         {
             phaseCts.CancelAfter(durationMs);
             var sw = Stopwatch.StartNew();
 
-            var workers = Enumerable.Range(0, 4).Select(idx => Task.Run(async () =>
+            var workers = Enumerable.Range(0, 6).Select(idx => Task.Run(async () =>
             {
                 var buf = new byte[65536];
                 while (!phaseCts.IsCancellationRequested)
                 {
                     try
                     {
-                        using (var resp = await client.GetAsync($"{DownChunkUrl}&s={idx}&t={Stopwatch.GetTimestamp()}", HttpCompletionOption.ResponseHeadersRead, phaseCts.Token))
-                        using (var stream = await resp.Content.ReadAsStreamAsync())
+                        using (var req = CreateNoCacheGet(DownChunkUrl))
+                        using (var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, phaseCts.Token))
                         {
-                            int r;
-                            while (!phaseCts.IsCancellationRequested && (r = await stream.ReadAsync(buf, 0, buf.Length, phaseCts.Token)) > 0)
+                            if (!resp.IsSuccessStatusCode)
                             {
-                                Interlocked.Add(ref totalBytes, r);
-                                if (sw.ElapsedMilliseconds >= warmupMs)
-                                    Interlocked.Add(ref measuredBytes, r);
+                                await Task.Delay(150, phaseCts.Token);
+                                continue;
+                            }
+                            using (var stream = await resp.Content.ReadAsStreamAsync())
+                            {
+                                int r;
+                                while (!phaseCts.IsCancellationRequested && (r = await stream.ReadAsync(buf, 0, buf.Length, phaseCts.Token)) > 0)
+                                {
+                                    Interlocked.Add(ref totalBytes, r);
+                                    if (sw.ElapsedMilliseconds >= warmupMs)
+                                        Interlocked.Add(ref measuredBytes, r);
+                                }
                             }
                         }
                     }
@@ -298,9 +360,10 @@ public static class SpeedtestEngine
                 {
                     try
                     {
-                        await Task.Delay(800, phaseCts.Token);
+                        await Task.Delay(950, phaseCts.Token);
                         var psw = Stopwatch.StartNew();
-                        using (var r = await client.GetAsync($"{PingUrl}&lp=d{i}&t={Stopwatch.GetTimestamp()}", phaseCts.Token))
+                        using (var req = CreateNoCacheGet(PingUrl))
+                        using (var r = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, phaseCts.Token))
                         {
                             psw.Stop();
                             if (r.IsSuccessStatusCode) lock (loadedPings) loadedPings.Add(psw.Elapsed.TotalMilliseconds);
@@ -310,36 +373,42 @@ public static class SpeedtestEngine
                 }
             }, phaseCts.Token);
 
-            long prevBytes = 0;
-            long prevMs = 0;
+            double smoothMbps = 0;
+            history.Enqueue((0, 0));
+
             while (!phaseCts.IsCancellationRequested)
             {
-                try { await Task.Delay(200, phaseCts.Token); } catch { break; }
+                try { await Task.Delay(120, phaseCts.Token); } catch { break; }
                 long nowMs = sw.ElapsedMilliseconds;
                 long nowBytes = Interlocked.Read(ref totalBytes);
-                double dtSec = Math.Max(0.05, (nowMs - prevMs) / 1000.0);
-                double instMbps = ((nowBytes - prevBytes) * 8.0 / 1_000_000.0) / dtSec;
-                prevBytes = nowBytes;
-                prevMs = nowMs;
+                history.Enqueue((nowMs, nowBytes));
+                while (history.Count > 2 && nowMs - history.Peek().ms > windowMs)
+                    history.Dequeue();
 
-                if (nowMs >= warmupMs && instMbps > 0) curve.Add(instMbps);
-                double avgMbps = nowMs > warmupMs
-                    ? (Interlocked.Read(ref measuredBytes) * 8.0 / 1_000_000.0) / Math.Max(0.1, (nowMs - warmupMs) / 1000.0)
-                    : instMbps;
+                var oldest = history.Peek();
+                double dtSec = Math.Max(0.15, (nowMs - oldest.ms) / 1000.0);
+                double winMbps = ((nowBytes - oldest.bytes) * 8.0 / 1_000_000.0) / dtSec;
 
-                state.LiveMbps = instMbps;
+                smoothMbps = smoothMbps <= 0.01 ? winMbps : (smoothMbps * 0.78 + winMbps * 0.22);
+
+                double avgMbps = nowMs > warmupMs && Interlocked.Read(ref measuredBytes) > 0
+                    ? (Interlocked.Read(ref measuredBytes) * 8.0 / 1_000_000.0) / Math.Max(0.25, (nowMs - warmupMs) / 1000.0)
+                    : smoothMbps;
+
+                if (nowMs >= warmupMs && smoothMbps > 0) curve.Add(smoothMbps);
+                state.LiveMbps = smoothMbps;
                 state.DownloadMbps = avgMbps;
-                state.ProgressPercent = 25 + 37.5 * Math.Min(1.0, (double)nowMs / durationMs);
+                state.ProgressPercent = 20 + 40.0 * Math.Min(1.0, (double)nowMs / durationMs);
                 lock (loadedPings)
                     if (loadedPings.Count > 0) state.LoadedDownloadPingMs = loadedPings.Average();
                 progress?.Report(Clone(state));
             }
 
             try { await Task.WhenAll(workers.Concat(new[] { pingTask })); } catch { }
-            double finalSec = Math.Max(0.25, (sw.ElapsedMilliseconds - warmupMs) / 1000.0);
+            double finalSec = Math.Max(0.3, (sw.ElapsedMilliseconds - warmupMs) / 1000.0);
             double finalMbps = Interlocked.Read(ref measuredBytes) > 0
                 ? (Interlocked.Read(ref measuredBytes) * 8.0 / 1_000_000.0) / finalSec
-                : (Interlocked.Read(ref totalBytes) * 8.0 / 1_000_000.0) / Math.Max(0.25, sw.Elapsed.TotalSeconds);
+                : (Interlocked.Read(ref totalBytes) * 8.0 / 1_000_000.0) / Math.Max(0.3, sw.Elapsed.TotalSeconds);
             double lp = loadedPings.Count > 0 ? loadedPings.Average() : double.NaN;
             return (finalMbps, lp, curve);
         }
@@ -348,38 +417,40 @@ public static class SpeedtestEngine
     private static async Task<(double mbps, double loadedPingMs, List<double> curve)> MeasureUploadAsync(
         HttpClient client, SpeedtestProgress state, IProgress<SpeedtestProgress> progress, CancellationToken ct)
     {
-        const int durationMs = 5500;
-        const int warmupMs = 500;
+        const int durationMs = 6500;
+        const int warmupMs = 700;
+        const long windowMs = 1400;
+        const int postSize = 4 * 1024 * 1024; // 4 MB continuous streamed payload per request
         long totalBytes = 0;
         long measuredBytes = 0;
         var curve = new List<double>();
         var loadedPings = new List<double>();
-        var chunk = new byte[1024 * 1024]; // 1 MB deterministic payload
-        new Random(42).NextBytes(chunk);
+        var history = new Queue<(long ms, long bytes)>();
+
+        var block = new byte[65536];
+        new Random(42).NextBytes(block);
 
         using (var phaseCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
         {
             phaseCts.CancelAfter(durationMs);
             var sw = Stopwatch.StartNew();
 
-            var workers = Enumerable.Range(0, 3).Select(idx => Task.Run(async () =>
+            var workers = Enumerable.Range(0, 4).Select(idx => Task.Run(async () =>
             {
                 while (!phaseCts.IsCancellationRequested)
                 {
                     try
                     {
-                        using (var content = new ByteArrayContent(chunk))
+                        using (var content = new ContinuousUploadContent(block, postSize, sent =>
                         {
-                            content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
-                            using (var resp = await client.PostAsync(UpUrl, content, phaseCts.Token))
-                            {
-                                if (resp.IsSuccessStatusCode)
-                                {
-                                    Interlocked.Add(ref totalBytes, chunk.Length);
-                                    if (sw.ElapsedMilliseconds >= warmupMs)
-                                        Interlocked.Add(ref measuredBytes, chunk.Length);
-                                }
-                            }
+                            Interlocked.Add(ref totalBytes, sent);
+                            if (sw.ElapsedMilliseconds >= warmupMs)
+                                Interlocked.Add(ref measuredBytes, sent);
+                        }, phaseCts.Token))
+                        using (var resp = await client.PostAsync(UpUrl, content, phaseCts.Token))
+                        {
+                            if (!resp.IsSuccessStatusCode)
+                                await Task.Delay(150, phaseCts.Token);
                         }
                     }
                     catch { break; }
@@ -392,9 +463,10 @@ public static class SpeedtestEngine
                 {
                     try
                     {
-                        await Task.Delay(850, phaseCts.Token);
+                        await Task.Delay(950, phaseCts.Token);
                         var psw = Stopwatch.StartNew();
-                        using (var r = await client.GetAsync($"{PingUrl}&lp=u{i}&t={Stopwatch.GetTimestamp()}", phaseCts.Token))
+                        using (var req = CreateNoCacheGet(PingUrl))
+                        using (var r = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, phaseCts.Token))
                         {
                             psw.Stop();
                             if (r.IsSuccessStatusCode) lock (loadedPings) loadedPings.Add(psw.Elapsed.TotalMilliseconds);
@@ -404,36 +476,42 @@ public static class SpeedtestEngine
                 }
             }, phaseCts.Token);
 
-            long prevBytes = 0;
-            long prevMs = 0;
+            double smoothMbps = 0;
+            history.Enqueue((0, 0));
+
             while (!phaseCts.IsCancellationRequested)
             {
-                try { await Task.Delay(250, phaseCts.Token); } catch { break; }
+                try { await Task.Delay(120, phaseCts.Token); } catch { break; }
                 long nowMs = sw.ElapsedMilliseconds;
                 long nowBytes = Interlocked.Read(ref totalBytes);
-                double dtSec = Math.Max(0.1, (nowMs - prevMs) / 1000.0);
-                double instMbps = ((nowBytes - prevBytes) * 8.0 / 1_000_000.0) / dtSec;
-                prevBytes = nowBytes;
-                prevMs = nowMs;
+                history.Enqueue((nowMs, nowBytes));
+                while (history.Count > 2 && nowMs - history.Peek().ms > windowMs)
+                    history.Dequeue();
+
+                var oldest = history.Peek();
+                double dtSec = Math.Max(0.15, (nowMs - oldest.ms) / 1000.0);
+                double winMbps = ((nowBytes - oldest.bytes) * 8.0 / 1_000_000.0) / dtSec;
+
+                smoothMbps = smoothMbps <= 0.01 ? winMbps : (smoothMbps * 0.78 + winMbps * 0.22);
 
                 double avgMbps = nowMs > warmupMs && Interlocked.Read(ref measuredBytes) > 0
-                    ? (Interlocked.Read(ref measuredBytes) * 8.0 / 1_000_000.0) / Math.Max(0.2, (nowMs - warmupMs) / 1000.0)
-                    : (nowBytes * 8.0 / 1_000_000.0) / Math.Max(0.2, nowMs / 1000.0);
+                    ? (Interlocked.Read(ref measuredBytes) * 8.0 / 1_000_000.0) / Math.Max(0.25, (nowMs - warmupMs) / 1000.0)
+                    : smoothMbps;
 
-                if (nowMs >= warmupMs && avgMbps > 0) curve.Add(instMbps > 0 ? instMbps : avgMbps);
-                state.LiveMbps = instMbps > 0 ? instMbps : avgMbps;
+                if (nowMs >= warmupMs && smoothMbps > 0) curve.Add(smoothMbps);
+                state.LiveMbps = smoothMbps;
                 state.UploadMbps = avgMbps;
-                state.ProgressPercent = 62.5 + 35.5 * Math.Min(1.0, (double)nowMs / durationMs);
+                state.ProgressPercent = 60 + 38.0 * Math.Min(1.0, (double)nowMs / durationMs);
                 lock (loadedPings)
                     if (loadedPings.Count > 0) state.LoadedUploadPingMs = loadedPings.Average();
                 progress?.Report(Clone(state));
             }
 
             try { await Task.WhenAll(workers.Concat(new[] { pingTask })); } catch { }
-            double finalSec = Math.Max(0.25, (sw.ElapsedMilliseconds - warmupMs) / 1000.0);
+            double finalSec = Math.Max(0.3, (sw.ElapsedMilliseconds - warmupMs) / 1000.0);
             double finalMbps = Interlocked.Read(ref measuredBytes) > 0
                 ? (Interlocked.Read(ref measuredBytes) * 8.0 / 1_000_000.0) / finalSec
-                : (Interlocked.Read(ref totalBytes) * 8.0 / 1_000_000.0) / Math.Max(0.25, sw.Elapsed.TotalSeconds);
+                : (Interlocked.Read(ref totalBytes) * 8.0 / 1_000_000.0) / Math.Max(0.3, sw.Elapsed.TotalSeconds);
             double lp = loadedPings.Count > 0 ? loadedPings.Average() : double.NaN;
             return (finalMbps, lp, curve);
         }
