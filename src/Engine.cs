@@ -169,6 +169,14 @@ public static class Engine
         {
             return AppUninstaller.InspectMicrosoftEdge().ReinstallBlocked ? "1" : "0";
         }
+        if (key == "live_hags")
+        {
+            return LiveStreamEngine.ReadHagsState();
+        }
+        if (key == "live_net_usb")
+        {
+            return LiveStreamEngine.IsLiveQosActive() ? "1" : "0";
+        }
         if (DebloatEngine.IsValidDebloatId(key))
         {
             return DebloatEngine.ReadTweakState(key);
@@ -348,6 +356,14 @@ public static class Engine
                 if (ids.Length == 0) return 2;
                 return DebloatEngine.ExecuteElevatedBatch(logPath, ids) ? 0 : 1;
             }
+            if (action == "live_hags" && a.Length == 3 && (a[2] == "1" || a[2] == "2"))
+            {
+                return LiveStreamEngine.ExecuteElevatedHags(a[2] == "1") ? 0 : 1;
+            }
+            if (action == "live_net_usb" && a.Length == 3 && (a[2] == "0" || a[2] == "1"))
+            {
+                return LiveStreamEngine.ExecuteElevatedLiveNetUsb(a[2] == "1") ? 0 : 1;
+            }
         }
         catch { }
         return 1;
@@ -379,7 +395,7 @@ public static class Engine
         if (Services.ContainsKey(key) && !ValidServiceStartMode(key, val))
             throw new InvalidOperationException("Transição de serviço não autorizada pelo catálogo.");
 
-        string scope = (key == "plan" || AllowedPowerKeys.Contains(key) || Services.ContainsKey(key) || key.StartsWith("dns:") || DebloatEngine.IsValidDebloatId(key)) ? "Machine" : "User";
+        string scope = (key == "plan" || AllowedPowerKeys.Contains(key) || Services.ContainsKey(key) || key.StartsWith("dns:") || DebloatEngine.IsValidDebloatId(key) || key == "live_hags" || key == "live_net_usb") ? "Machine" : "User";
         var entry = Journal.RecordIntent(key, "change", label, preType, prev, val, scope, batchId, sequence, false, dependsOnOpId);
 
         try
@@ -457,6 +473,14 @@ public static class Engine
         else if (key == "edge_block_reinstall")
         {
             Elevate("edge_block_reinstall", newVal == "1" ? "1" : "0");
+        }
+        else if (key == "live_hags")
+        {
+            Elevate("live_hags", newVal == "1" ? "1" : "2");
+        }
+        else if (key == "live_net_usb")
+        {
+            Elevate("live_net_usb", newVal == "1" ? "1" : "0");
         }
         else if (DebloatEngine.IsValidDebloatId(key))
         {
