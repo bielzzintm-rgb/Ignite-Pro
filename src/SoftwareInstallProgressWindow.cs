@@ -1,12 +1,16 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -63,6 +67,7 @@ public class SoftwareInstallProgressWindow : Window
         FontFamily = new FontFamily("Segoe UI");
         UseLayoutRounding = true;
         SnapsToDevicePixels = true;
+        Resources[typeof(ScrollBar)] = _pal.BuildScrollBarStyle();
 
         SourceInitialized += (s, e) =>
         {
@@ -358,12 +363,28 @@ public class SoftwareInstallProgressWindow : Window
             var item = row.Item;
 
             row.Phase = "Instalando";
-            row.Detail = item.IsWebPortalOnly ? "Abrindo portal oficial do fabricante…" : "Baixando e instalando via Microsoft winget…";
+            row.Detail = item.IsDirectVendorInstaller
+                ? $"Localizando instalador oficial mais recente ({item.Vendor})…"
+                : item.IsWebPortalOnly
+                    ? "Abrindo portal oficial do fabricante…"
+                    : "Baixando e instalando via Microsoft winget…";
             _headlineText.Text = $"Processando {i + 1} de {_rows.Count}…";
             _currentItemText.Text = item.Name;
             _stepMetaText.Text = $"{done} de {_rows.Count} concluído(s)";
             _progressBar.Value = i + 0.25;
             RenderRows();
+
+            // Direct Official Vendor Installer Download & Launch (AMD Adrenalin / NVIDIA App — zero browser!)
+            if (item.IsDirectVendorInstaller)
+            {
+                bool directOk = await RunDirectVendorInstallerAsync(row, item, i);
+                if (directOk) InstalledCount++;
+                done++;
+                _progressBar.Value = done;
+                _stepMetaText.Text = $"{done} de {_rows.Count} concluído(s)";
+                RenderRows();
+                continue;
+            }
 
             if (item.IsWebPortalOnly)
             {
@@ -477,6 +498,119 @@ public class SoftwareInstallProgressWindow : Window
         _cancelOrCloseBtn.Content = "Concluir";
         _cancelOrCloseBtn.IsEnabled = true;
         RenderRows();
+    }
+
+    private async Task<bool> RunDirectVendorInstallerAsync(SoftwareInstallRowState row, CuratedSoftwareItem item, int rowIndex)
+    {
+        try
+        {
+            var (dlUrl, referer) = await SoftwareCatalogEngine.ResolveDirectVendorInstallerUrlAsync(item.DirectDownloadResolver);
+            if (string.IsNullOrWhiteSpace(dlUrl) || !SoftwareCatalogEngine.IsTrustedVendorInstallerUrl(dlUrl))
+            {
+                row.Phase = "Falhou";
+                row.Detail = $"Não foi possível localizar o link direto oficial na {item.Vendor}. Verifique sua internet.";
+                return false;
+            }
+
+            string dir = Path.Combine(Path.GetTempPath(), "IgnitePro_Installers");
+            Directory.CreateDirectory(dir);
+            string fileName = Path.GetFileName(new Uri(dlUrl).AbsolutePath);
+            if (string.IsNullOrWhiteSpace(fileName) || !fileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                fileName = item.Id + "_official_setup.exe";
+            string destPath = Path.Combine(dir, fileName);
+
+            try { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | (SecurityProtocolType)12288; }
+            catch { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12; }
+
+            using (var client = new HttpClient { Timeout = TimeSpan.FromMinutes(10) })
+            using (var req = new HttpRequestMessage(HttpMethod.Get, dlUrl))
+            {
+                req.Headers.TryAddWithoutValidation("User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36");
+                if (!string.IsNullOrWhiteSpace(referer))
+                    req.Headers.Referrer = new Uri(referer);
+
+                using (var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, _cts.Token))
+                {
+                    if (!resp.IsSuccessStatusCode)
+                    {
+                        row.Phase = "Falhou";
+                        row.Detail = $"Servidor {item.Vendor} retornou HTTP {(int)resp.StatusCode}.";
+                        return false;
+                    }
+
+                    long? totalBytes = resp.Content.Headers.ContentLength;
+                    long downloaded = 0;
+                    var buffer = new byte[65536];
+                    var lastUi = Stopwatch.StartNew();
+
+                    using (var src = await resp.Content.ReadAsStreamAsync())
+                    using (var dst = File.Create(destPath))
+                    {
+                        int read;
+                        while ((read = await src.ReadAsync(buffer, 0, buffer.Length, _cts.Token)) > 0)
+                        {
+                            await dst.WriteAsync(buffer, 0, read, _cts.Token);
+                            downloaded += read;
+                            if (lastUi.ElapsedMilliseconds >= 180)
+                            {
+                                lastUi.Restart();
+                                double mb = downloaded / (1024.0 * 1024.0);
+                                if (totalBytes.HasValue && totalBytes.Value > 0)
+                                {
+                                    double totMb = totalBytes.Value / (1024.0 * 1024.0);
+                                    double frac = Math.Min(0.95, (double)downloaded / totalBytes.Value);
+                                    row.Detail = $"Baixando instalador oficial: {mb:F1} / {totMb:F1} MB…";
+                                    _progressBar.Value = rowIndex + frac;
+                                }
+                                else
+                                {
+                                    row.Detail = $"Baixando instalador oficial: {mb:F1} MB…";
+                                }
+                                RenderRows();
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Basic PE executable sanity check ("MZ" header + non-empty)
+            var fi = new FileInfo(destPath);
+            if (!fi.Exists || fi.Length < 1024 * 256)
+            {
+                row.Phase = "Falhou";
+                row.Detail = "Arquivo baixado incompleto ou bloqueado.";
+                return false;
+            }
+            using (var fs = File.OpenRead(destPath))
+            {
+                if (fs.ReadByte() != 'M' || fs.ReadByte() != 'Z')
+                {
+                    row.Phase = "Falhou";
+                    row.Detail = "Assinatura PE inválida no download oficial.";
+                    return false;
+                }
+            }
+
+            row.Detail = $"Iniciando instalador oficial ({fileName})…";
+            RenderRows();
+            Process.Start(new ProcessStartInfo(destPath) { UseShellExecute = true });
+            row.Phase = "Concluído";
+            row.Detail = "Baixado e aberto automaticamente (instalador oficial)";
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            row.Phase = "Cancelado";
+            row.Detail = "Download cancelado pelo usuário";
+            return false;
+        }
+        catch (Exception ex)
+        {
+            row.Phase = "Falhou";
+            row.Detail = ex.Message;
+            return false;
+        }
     }
 
     private static (int exitCode, string output) RunWingetInstall(string wingetExe, string pkgId)
