@@ -54,10 +54,54 @@ public static class Engine
         Directory.CreateDirectory(Root);
         Journal = new JournalStore(HistoryPath);
         Journal.Load();
+        try { MigrateLegacyBgWrappers(); } catch { }
         try
         {
             var p = PowerEngine.ReadSnapshot();
             GamerModeActive = p.IsGamerBoostFullyActive;
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// Automatically migrates any legacy `IgnitePro.exe --launch-bg` entries in HKCU\Run into native
+    /// Windows Startup (.lnk, WindowStyle=7) shortcuts pointing directly to the real app .exe so
+    /// Windows Task Manager displays the REAL app name and icon (zero duplicate Ignite Pro entries!).
+    /// </summary>
+    public static void MigrateLegacyBgWrappers()
+    {
+        try
+        {
+            var toMigrate = new List<(string name, string innerCmd)>();
+            using (var rk = Registry.CurrentUser.OpenSubKey(RunKey, writable: false))
+            {
+                if (rk != null)
+                {
+                    foreach (var name in rk.GetValueNames())
+                    {
+                        if (name.Equals("IgnitePro", StringComparison.OrdinalIgnoreCase)) continue;
+                        var raw = rk.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+                        if (StartupModeHelper.IsWrappedWithIgniteBg(raw))
+                        {
+                            string inner = StartupModeHelper.UnwrapCommand(raw);
+                            if (!string.IsNullOrWhiteSpace(inner))
+                                toMigrate.Add((name, inner));
+                        }
+                    }
+                }
+            }
+
+            if (toMigrate.Count > 0)
+            {
+                using (var rk = Registry.CurrentUser.CreateSubKey(RunKey))
+                {
+                    foreach (var item in toMigrate)
+                    {
+                        if (StartupModeHelper.CreateBackgroundStartupShortcut(item.name, item.innerCmd))
+                            rk.DeleteValue(item.name, false);
+                    }
+                }
+            }
         }
         catch { }
     }
@@ -618,41 +662,83 @@ public static class Engine
         Journal.Complete(e, after, "Restaurado");
     }
 
-    public static StepOutcome SetStartupItemEnabled(string name, string command, bool enable)
+    public static StepOutcome SetStartupAppEntry(string name, string command, bool startInBackground)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            throw new InvalidOperationException("Nome de inicialização inválido.");
+
+        string cleanCmd = StartupModeHelper.UnwrapCommand(command);
+        if (string.IsNullOrWhiteSpace(cleanCmd))
+            throw new InvalidOperationException("Comando de aplicativo inválido.");
+
+        // Remove from DisabledStartup since we're setting it active now
+        try { ForgetDisabledStartupItem(name); } catch { }
+
+        if (startInBackground)
+        {
+            // Native .lnk in shell:startup (WindowStyle=7 + native silent flag) -> Task Manager shows REAL app name & icon!
+            bool ok = StartupModeHelper.CreateBackgroundStartupShortcut(name, cleanCmd);
+            if (!ok) throw new InvalidOperationException("Não foi possível criar o atalho nativo de inicialização em Segundo Plano.");
+
+            // Ensure no duplicate HKCU\Run entry remains for this app
+            using (var rk = Registry.CurrentUser.CreateSubKey(RunKey))
+                rk.DeleteValue(name, false);
+
+            return new StepOutcome { Status = StepStatus.Applied, Message = $"'{name}' configurado em Segundo Plano (atalho nativo no Windows, sem duplicar o Ignite Pro)." };
+        }
+        else
+        {
+            // Visible window: remove Startup .lnk (if any) and write clean direct HKCU\Run command
+            StartupModeHelper.DeleteStartupShortcut(name);
+            string normalCmd = StartupModeHelper.ToNormalWindowCommand(cleanCmd);
+            return Change("startup_hkcu:" + name, normalCmd, $"Inicialização • {name} (Janela Aberta)");
+        }
+    }
+
+    public static StepOutcome SetStartupItemEnabled(string name, string command, bool enable, bool startInBackground = false)
     {
         if (string.IsNullOrWhiteSpace(name))
             throw new InvalidOperationException("Nome de inicialização inválido.");
 
         if (enable)
         {
+            string stored = "";
+            using (var dk = Registry.CurrentUser.OpenSubKey(DisabledRunKey))
+                stored = dk?.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+
+            bool restoreBg = startInBackground;
             string cmdToRestore = command;
-            if (string.IsNullOrWhiteSpace(cmdToRestore))
+            if (!string.IsNullOrWhiteSpace(stored))
             {
-                using (var dk = Registry.CurrentUser.OpenSubKey(DisabledRunKey))
-                    cmdToRestore = dk?.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+                if (stored.StartsWith("BG|", StringComparison.Ordinal)) { restoreBg = true; cmdToRestore = stored.Substring(3); }
+                else if (stored.StartsWith("VIS|", StringComparison.Ordinal)) { restoreBg = false; cmdToRestore = stored.Substring(4); }
+                else { cmdToRestore = stored; restoreBg = StartupModeHelper.IsBackgroundMode(stored); }
             }
             if (string.IsNullOrWhiteSpace(cmdToRestore))
                 throw new InvalidOperationException("Comando salvo não encontrado para reativar '" + name + "'.");
 
-            var res = Change("startup_hkcu:" + name, cmdToRestore, "Reativar inicialização • " + name);
-            using (var dk = Registry.CurrentUser.CreateSubKey(DisabledRunKey))
-                dk.DeleteValue(name, false);
-            return res;
+            return SetStartupAppEntry(name, cmdToRestore, restoreBg);
         }
         else
         {
-            string currentCmd = command;
-            if (string.IsNullOrWhiteSpace(currentCmd))
+            string cleanCmd = StartupModeHelper.UnwrapCommand(command);
+            if (string.IsNullOrWhiteSpace(cleanCmd))
             {
                 using (var rk = Registry.CurrentUser.OpenSubKey(RunKey))
-                    currentCmd = rk?.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+                    cleanCmd = StartupModeHelper.UnwrapCommand(rk?.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string);
             }
-            if (!string.IsNullOrWhiteSpace(currentCmd))
+            if (!string.IsNullOrWhiteSpace(cleanCmd))
             {
+                string prefix = startInBackground ? "BG|" : "VIS|";
                 using (var dk = Registry.CurrentUser.CreateSubKey(DisabledRunKey))
-                    dk.SetValue(name, currentCmd, RegistryValueKind.String);
+                    dk.SetValue(name, prefix + cleanCmd, RegistryValueKind.String);
             }
-            return Change("startup_hkcu:" + name, "-", "Desativar inicialização • " + name);
+
+            StartupModeHelper.DeleteStartupShortcut(name);
+            using (var rk = Registry.CurrentUser.CreateSubKey(RunKey))
+                rk.DeleteValue(name, false);
+
+            return new StepOutcome { Status = StepStatus.Applied, Message = $"'{name}' desativado (mantido na lista para reativar em 1 clique)." };
         }
     }
 
@@ -675,6 +761,29 @@ public static class Engine
         var items = new List<StartupEntryItem>();
         var activeHkcuNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        // 1. Native Startup Folder (.lnk) shortcuts (Real apps in Segundo Plano / Minimized!)
+        foreach (var sc in StartupModeHelper.ReadStartupFolderShortcuts())
+        {
+            if (sc.Name.Equals("IgnitePro", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!activeHkcuNames.Add(sc.Name)) continue;
+            items.Add(new StartupEntryItem
+            {
+                Name = sc.Name,
+                Command = sc.FullCommand,
+                ExecutablePath = sc.ExePath,
+                Scope = "Minha conta (HKCU)",
+                ValueKind = RegistryValueKind.String,
+                IsEnabled = true,
+                StartsInBackground = sc.StartsInBackground,
+                IsProtected = false,
+                CanToggle = true,
+                ImpactHint = sc.StartsInBackground
+                    ? "Pré-aberto em segundo plano (atalho nativo — aparece com nome real no Gerenciador)"
+                    : "Abre com janela visível ao iniciar"
+            });
+        }
+
+        // 2. HKCU\Run and HKLM\Run registry entries
         foreach (var pair in new[] { (Registry.CurrentUser, "Minha conta (HKCU)", true), (Registry.LocalMachine, "Computador (HKLM)", false) })
         {
             try
@@ -684,7 +793,7 @@ public static class Engine
                     if (key == null) continue;
                     foreach (var name in key.GetValueNames())
                     {
-                        if (pair.Item3) activeHkcuNames.Add(name);
+                        if (pair.Item3 && !activeHkcuNames.Add(name)) continue;
                         var kind = key.GetValueKind(name);
                         var raw = Convert.ToString(key.GetValue(name, "", RegistryValueOptions.DoNotExpandEnvironmentNames)) ?? "";
                         bool isProtected = !pair.Item3 ||
@@ -715,7 +824,7 @@ public static class Engine
             catch { }
         }
 
-        // Also include user-disabled HKCU startup apps so turning them OFF never makes them vanish!
+        // 3. Disabled HKCU startup apps (never vanish when toggled OFF!)
         try
         {
             using (var dk = Registry.CurrentUser.OpenSubKey(DisabledRunKey))
@@ -725,14 +834,17 @@ public static class Engine
                     foreach (var name in dk.GetValueNames())
                     {
                         if (activeHkcuNames.Contains(name)) continue;
-                        var raw = Convert.ToString(dk.GetValue(name, "", RegistryValueOptions.DoNotExpandEnvironmentNames)) ?? "";
-                        if (string.IsNullOrWhiteSpace(raw)) continue;
-                        bool bgMode = StartupModeHelper.IsBackgroundMode(raw);
+                        var stored = Convert.ToString(dk.GetValue(name, "", RegistryValueOptions.DoNotExpandEnvironmentNames)) ?? "";
+                        if (string.IsNullOrWhiteSpace(stored)) continue;
+                        bool bgMode = stored.StartsWith("BG|", StringComparison.Ordinal) || StartupModeHelper.IsBackgroundMode(stored);
+                        string cleanCmd = stored.StartsWith("BG|", StringComparison.Ordinal) ? stored.Substring(3)
+                                        : stored.StartsWith("VIS|", StringComparison.Ordinal) ? stored.Substring(4)
+                                        : StartupModeHelper.UnwrapCommand(stored);
                         items.Add(new StartupEntryItem
                         {
                             Name = name,
-                            Command = raw,
-                            ExecutablePath = StartupModeHelper.ExtractExecutablePath(raw),
+                            Command = cleanCmd,
+                            ExecutablePath = StartupModeHelper.ExtractExecutablePath(cleanCmd),
                             Scope = "Minha conta (HKCU)",
                             ValueKind = RegistryValueKind.String,
                             IsEnabled = false,
