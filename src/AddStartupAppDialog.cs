@@ -442,9 +442,9 @@ public class AddStartupAppDialog : Window
 
         SelectedEntryName = safeName;
         string baseCmd = string.IsNullOrWhiteSpace(rawArgs) ? $"\"{rawExe}\"" : $"\"{rawExe}\" {rawArgs}";
-        SelectedCommandLine = _startInBackground
-            ? StartupModeHelper.ToBackgroundCommand(baseCmd, Engine.Self)
-            : StartupModeHelper.ToNormalWindowCommand(baseCmd);
+        // Always return the clean real-app command line; Engine.SetStartupAppEntry creates a native
+        // Windows .lnk (WindowStyle=7) for Segundo Plano so Task Manager ALWAYS shows the real app!
+        SelectedCommandLine = StartupModeHelper.ToNormalWindowCommand(baseCmd);
         Confirmed = true;
         Close();
     }
