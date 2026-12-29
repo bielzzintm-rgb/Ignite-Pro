@@ -416,7 +416,7 @@ public partial class MainWindow
             {
                 string modeTag = dlg.StartInBackground ? "Segundo Plano" : "Janela Aberta";
                 RunSingleTask($"Adicionar na inicialização ({modeTag}) • " + dlg.SelectedEntryName,
-                    () => Engine.Change("startup_hkcu:" + dlg.SelectedEntryName, dlg.SelectedCommandLine, $"Inicialização • {dlg.SelectedEntryName} ({modeTag})"));
+                    () => Engine.SetStartupAppEntry(dlg.SelectedEntryName, dlg.SelectedCommandLine, dlg.StartInBackground));
             }
         };
 
@@ -590,18 +590,16 @@ public partial class MainWindow
                             ? MakePrimaryButton(null, "Segundo Plano", () => { }, capsule: true, height: 25, fontSize: 10.5)
                             : MakeSecondaryButton("Segundo Plano", () =>
                             {
-                                string newCmd = StartupModeHelper.ToBackgroundCommand(item.Command, Engine.Self);
                                 RunSingleTask($"Segundo Plano • {item.Name}",
-                                    () => Engine.Change("startup_hkcu:" + item.Name, newCmd, $"Inicialização • {item.Name} (Segundo Plano)"));
+                                    () => Engine.SetStartupAppEntry(item.Name, item.Command, startInBackground: true));
                             }, 25, 10.5);
 
                         UIElement visBtn = !item.StartsInBackground
                             ? MakePrimaryButton(null, "Janela Aberta", () => { }, capsule: true, height: 25, fontSize: 10.5)
                             : MakeSecondaryButton("Janela Aberta", () =>
                             {
-                                string newCmd = StartupModeHelper.ToNormalWindowCommand(item.Command);
                                 RunSingleTask($"Janela Aberta • {item.Name}",
-                                    () => Engine.Change("startup_hkcu:" + item.Name, newCmd, $"Inicialização • {item.Name} (Janela Aberta)"));
+                                    () => Engine.SetStartupAppEntry(item.Name, item.Command, startInBackground: false));
                             }, 25, 10.5);
                         if (visBtn is FrameworkElement feVis) feVis.Margin = new Thickness(5, 0, 10, 0);
 
@@ -626,7 +624,7 @@ public partial class MainWindow
                     right.Children.Add(Gauges.CreateToggleSwitch(_pal, item.IsEnabled, on =>
                     {
                         RunSingleTask((on ? "Reativar" : "Desativar") + " inicialização • " + item.Name,
-                            () => Engine.SetStartupItemEnabled(item.Name, item.Command, on));
+                            () => Engine.SetStartupItemEnabled(item.Name, item.Command, on, item.StartsInBackground));
                     }, item.Name));
                     Grid.SetColumn(right, 2);
                     row.Children.Add(right);
