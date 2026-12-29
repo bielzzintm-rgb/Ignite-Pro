@@ -5,9 +5,9 @@ using System.Text.RegularExpressions;
 
 public static class Rules
 {
-    public const string AppVersion = "7.0.7.0";
+    public const string AppVersion = "7.0.8.0";
     public const string DisplayVersion = "7.0";
-    public const string CatalogVersion = "2026.12.28-r13";
+    public const string CatalogVersion = "2026.12.28-r14";
     public const string Plan = "366ba081-540b-41f0-8485-51edda278bc1";
 
     // Official Windows Power Plan & Subgroup GUIDs
@@ -188,7 +188,8 @@ public static class Rules
         "service_mode", "service_start", "service_stop",
         "dns_set", "dns_dhcp",
         "edge_uninstall", "edge_block_reinstall",
-        "memory_clean", "debloat_tweak", "debloat_batch"
+        "memory_clean", "debloat_tweak", "debloat_batch",
+        "live_hags", "live_net_usb"
     };
 
     public static bool Allowed(string id) =>
