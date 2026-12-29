@@ -266,6 +266,10 @@ class Checks
         Check(winrarItem.SupportsCustomLocation && !vcItem.SupportsCustomLocation &&
               SoftwareCatalogEngine.GetDefaultInstallFolder(winrarItem).Contains("WinRAR"),
             "Instalador: Sugere pasta padrão dedicada para apps e pasta do sistema para runtimes C++/DirectX");
+        var (spExe, spArgs) = StartupModeHelper.SplitExecutableAndArgs("\"C:\\Program Files\\LGHUB\\lghub_system_tray.exe\" --foo");
+        Check(spExe.EndsWith("lghub_system_tray.exe") && spArgs == "--foo" &&
+              StartupModeHelper.AppendNativeSilentFlag(spExe, "").Equals("--background"),
+            "Inicialização Nativa: Extrai .exe real e aplica flag silenciosa nativa (--background) sem duplicar Ignite Pro");
 
         Console.WriteLine($"\nTOTAL: {count} testes automatizados aprovados com sucesso!");
     }
