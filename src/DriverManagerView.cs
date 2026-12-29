@@ -14,9 +14,10 @@ public partial class MainWindow
     private DriverInventoryResult _cachedDrivers;
     private WhqlSearchResult _lastWhqlResult;
     private bool _searchingWhql;
+    private bool _autoWhqlTriggered;
     private string _driverSearch = "";
     private string _driverCategory = "Todos";
-    private int _driversSubTab = 0; // 0 = Drivers WHQL, 1 = Programas & Runtimes
+    private int _driversSubTab = 0; // 0 = Drivers do PC, 1 = Programas & Runtimes
     private string _softCategory = "Todos";
     private string _softSearch = "";
     private readonly HashSet<string> _selectedSoftIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -39,21 +40,21 @@ public partial class MainWindow
                 capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13);
 
         _body.Children.Add(MakePageHeader(
-            _driversSubTab == 0 ? "Ignite Pro / Sistema & Apps / Drivers" : "Ignite Pro / Sistema & Apps / Drivers / Programas",
-            _driversSubTab == 0 ? "Drivers & Hardware (WHQL)" : "Programas, Runtimes & Drivers de GPU",
+            _driversSubTab == 0 ? "Ignite Pro / Sistema & Apps / Drivers e App" : "Ignite Pro / Sistema & Apps / Drivers e App / Programas",
+            _driversSubTab == 0 ? "Drivers e App" : "Programas, Runtimes & Drivers de GPU",
             _driversSubTab == 0
-                ? "Verificação de drivers do computador, instalação em 1 clique de todos os drivers pendentes (WHQL oficial) e backup seguro pnputil."
-                : "Pré-instale em 1 clique programas essenciais (Discord, Chrome, Brave, WinRAR, 7-Zip), Visual C++, DirectX e drivers oficiais AMD Adrenalin / NVIDIA / Intel.",
+                ? "Busca automática ao vivo de drivers pendentes no catálogo oficial Microsoft Update (sem precisar atualizar o Ignite Pro) e backup seguro pnputil."
+                : "Pré-instale em 1 clique programas essenciais (Discord, Chrome, Brave, WinRAR, 7-Zip), Visual C++, DirectX e drivers oficiais AMD Adrenalin / NVIDIA com escolha de pasta e log ao vivo.",
             headerAction));
 
-        // 2-Tab Sub-Navigation Strip (Drivers WHQL vs Programas & Runtimes)
+        // 2-Tab Sub-Navigation Strip (Drivers do PC vs Programas & Runtimes)
         var subTabGrid = new Grid { Margin = new Thickness(0, 0, 0, 12) };
         subTabGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         subTabGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         var tabSpecs = new[]
         {
-            (0, "driver", "Drivers do PC (WHQL)"),
+            (0, "driver", "Drivers do PC (Busca Ao Vivo)"),
             (1, "apps",   "Programas & Runtimes (Pré-instalação)")
         };
         foreach (var ts in tabSpecs)
@@ -89,6 +90,13 @@ public partial class MainWindow
             _cachedDrivers = res;
             BuildShellAndDraw();
             return;
+        }
+
+        // Driver Booster-style automatic live check on first open (queries Microsoft Update live — never needs app update!)
+        if (!_autoWhqlTriggered && _lastWhqlResult == null && !_searchingWhql && string.IsNullOrEmpty(_captureDir))
+        {
+            _autoWhqlTriggered = true;
+            _ = SearchWhqlDriversAsync(autoPromptInstall: false);
         }
 
         var inv = _cachedDrivers;
@@ -745,15 +753,7 @@ public partial class MainWindow
             return;
         }
 
-        string summary = string.Join("\n", items.Take(10).Select(i => $"• {i.Name} ({i.Vendor})"));
-        if (items.Count > 10) summary += $"\n… e mais {items.Count - 10} item(ns).";
-
-        if (!AskConfirm(
-            $"Instalar {items.Count} programa(s)/runtime(s) diretamente pelas fontes oficiais (Microsoft winget)?\n\n{summary}\n\nO progresso ao vivo mostrará cada item sendo baixado e instalado sem abrir telas pretas.",
-            "Ignite Pro • Pré-instalação Oficial",
-            "Instalar Agora"))
-            return;
-
+        // Opens the interactive installer directly: prompts destination folder for EACH app + shows live command line & log!
         var dlg = new SoftwareInstallProgressWindow(this, _pal, items, previewOnly: false);
         dlg.ShowDialog();
         if (dlg.InstalledCount > 0)
