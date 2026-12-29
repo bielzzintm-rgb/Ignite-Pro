@@ -1,8 +1,6 @@
 (function () {
   "use strict";
 
-  const RELEASE_API = "https://api.github.com/repos/bielzzintm-rgb/Ignite-Pro/releases/latest";
-
   // 1. Hero Interactive Tab Switcher
   const tabs = document.querySelectorAll(".showcase-tab");
   const heroImg = document.getElementById("hero-preview-img");
@@ -34,7 +32,7 @@
   function openLightbox(src, caption) {
     if (!lightbox || !lbImg) return;
     lbImg.src = src;
-    lbImg.alt = caption || "Ignite Pro 7.0";
+    lbImg.alt = caption || "Ignite Pro";
     if (lbCaption) lbCaption.textContent = caption || "";
     lightbox.classList.add("open");
     lightbox.setAttribute("aria-hidden", "false");
@@ -68,36 +66,38 @@
     if (e.key === "Escape") closeLightbox();
   });
 
-  // 3. Auto-sync latest official single-file .exe Release metadata!
+  // 3. Auto-sync live with latest official GitHub Release via Cloudflare Worker (/api/latest)
   async function syncLatestRelease() {
     try {
-      const resp = await fetch(RELEASE_API, { headers: { Accept: "application/vnd.github+json" } });
+      const resp = await fetch("/api/latest", { cache: "no-store" });
       if (!resp.ok) return;
       const data = await resp.json();
-      const tag = data.tag_name || "v7.0.3.6";
-      const assets = Array.isArray(data.assets) ? data.assets : [];
-
-      const setupAsset = assets.find((a) => a.name && a.name.toLowerCase().endsWith(".exe") && a.name.toLowerCase().includes("setup"));
+      const tag = data.tag || "";
 
       const versionPill = document.getElementById("live-version-pill");
-      if (versionPill) versionPill.textContent = `Versão ${tag} • Windows 10 & 11 (x64) • 100% Gratuito`;
-      document.querySelectorAll(".js-version-inline").forEach((el) => { el.textContent = tag; });
-
-      if (setupAsset && setupAsset.browser_download_url) {
+      if (versionPill && tag) {
+        versionPill.textContent = `Versão ${tag} • Windows 10 & 11 (x64) • 100% Gratuito`;
+      }
+      if (tag) {
+        document.querySelectorAll(".js-version-inline").forEach((el) => { el.textContent = tag; });
+      }
+      if (data.downloadUrl) {
         document.querySelectorAll(".js-download-link").forEach((a) => {
-          a.href = setupAsset.browser_download_url;
+          a.href = data.downloadUrl;
         });
+      }
+      if (data.filename) {
         const fnEl = document.getElementById("live-filename");
-        if (fnEl) fnEl.textContent = setupAsset.name;
+        if (fnEl) fnEl.textContent = data.filename;
+      }
+      if (data.size) {
         const szEl = document.getElementById("live-size");
-        if (szEl && setupAsset.size) {
-          const kb = Math.round(setupAsset.size / 1024);
+        if (szEl) {
+          const kb = Math.round(data.size / 1024);
           szEl.textContent = kb >= 1024 ? `${(kb / 1024).toFixed(2)} MB` : `~${kb} KB`;
         }
       }
-    } catch (_) {
-      // Fallback values already pre-populated cleanly for v7.0.3.6!
-    }
+    } catch (_) {}
   }
 
   syncLatestRelease();
