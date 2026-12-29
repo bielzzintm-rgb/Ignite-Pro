@@ -69,8 +69,46 @@ public partial class MainWindow
         headGrid.Children.Add(leftHead);
 
         var rightHead = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
-        rightHead.Children.Add(MakePrimaryButton(_theme == AppTheme.Gamer ? "flame" : "sparkle", "Otimização Completa (1-Click)", () => Navigate(AppPage.EnergyCpu), capsule: _theme == AppTheme.Gamer, height: 42, fontSize: 13.5));
-        rightHead.Children.Add(new TextBlock { Text = "Revise energia, RAM e prioridade de CPU", Foreground = _pal.TextMuted, FontSize = 10.5, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 5, 0, 0) });
+        var topActs = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+
+        // 1. Otimização Completa (Tudo Integrado em 1 Clique!)
+        topActs.Children.Add(MakePrimaryButton(
+            _theme == AppTheme.Gamer ? "flame" : "sparkle",
+            "Otimização Completa",
+            () => _ = RunCompleteAllInOneOptimizationAsync(),
+            capsule: true,
+            height: 38,
+            fontSize: 12.5));
+
+        // 2. Perfil Gamer (1 Clique: vai ao Modo Gamer e ativa desempenho máximo!)
+        var gamerQuickBtn = MakeSecondaryButton(
+            Engine.GamerModeActive ? "Modo Gamer: Ativo" : "Ativar Modo Gamer",
+            ActivateGamerFromDashboard,
+            38, 12,
+            iconKey: "gamepad",
+            variant: Engine.GamerModeActive ? "success" : "danger");
+        gamerQuickBtn.Margin = new Thickness(7, 0, 0, 0);
+        topActs.Children.Add(gamerQuickBtn);
+
+        // 3. Perfil Live / Stream (1 Clique: vai ao Modo Live e ativa Modo No Ar!)
+        var liveQuickBtn = MakeSecondaryButton(
+            LiveStreamEngine.LiveModeActive ? "Modo Live: No Ar" : "Ativar Modo Live",
+            ActivateLiveFromDashboard,
+            38, 12,
+            iconKey: "broadcast",
+            variant: LiveStreamEngine.LiveModeActive ? "success" : "accent");
+        liveQuickBtn.Margin = new Thickness(7, 0, 0, 0);
+        topActs.Children.Add(liveQuickBtn);
+
+        rightHead.Children.Add(topActs);
+        rightHead.Children.Add(new TextBlock
+        {
+            Text = "Escolha seu perfil: Otimização Geral (Tudo) • Gamer (FPS) • Live / Stream (No Ar)",
+            Foreground = _pal.TextMuted,
+            FontSize = 10.5,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 5, 2, 0)
+        });
         Grid.SetColumn(rightHead, 1);
         headGrid.Children.Add(rightHead);
         _body.Children.Add(headGrid);
@@ -105,9 +143,9 @@ public partial class MainWindow
         var actGrid = new Grid();
         for (int i = 0; i < 3; i++) actGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        var a1 = MakeQuickActionCard("broom", _pal.Accent, "Desinstalar Apps & Edge", "Remover programas e Edge", "Abrir", () => Navigate(AppPage.UninstallApps));
-        var a2 = MakeQuickActionCard("power", _pal.Violet, "Gerenciador de Inicialização", "Controlar apps ao iniciar", "Gerenciar", () => Navigate(AppPage.Startup));
-        var a3 = MakeQuickActionCard("gamepad", _pal.Violet, isLight ? "Modo Gaming Automatizado" : "Modo Gamer", Engine.GamerModeActive ? "Modo Gamer Ativo" : "Biblioteca & Desempenho", isLight ? "Configurar" : "Abrir", () => Navigate(AppPage.GamingMode));
+        var a1 = MakeQuickActionCard("apps", _pal.Accent, "Desinstalar Apps", "Remover programas e bloatware", "Abrir", () => Navigate(AppPage.UninstallApps));
+        var a2 = MakeQuickActionCard("rocket", _pal.Violet, "Gerenciador de Inicialização", "Segundo Plano ou Janela Aberta", "Gerenciar", () => Navigate(AppPage.Startup));
+        var a3 = MakeQuickActionCard("broadcast", _pal.Violet, "Modo Live / Stream", LiveStreamEngine.LiveModeActive ? "Modo No Ar Ativo" : "TikTok Studio, OBS & 1% Low", LiveStreamEngine.LiveModeActive ? "No Ar" : "Abrir", () => Navigate(AppPage.LiveStream));
         a1.Margin = new Thickness(0, 0, 6, 0); Grid.SetColumn(a1, 0);
         a2.Margin = new Thickness(6, 0, 6, 0); Grid.SetColumn(a2, 1);
         a3.Margin = new Thickness(6, 0, 0, 0); Grid.SetColumn(a3, 2);
@@ -137,6 +175,185 @@ public partial class MainWindow
                 procSub.Text = $"{_snap.TotalProcessCount} ativos • {Engine.SilencedBackgroundCount} em EcoQoS";
             }
         });
+    }
+
+    private void ActivateGamerFromDashboard()
+    {
+        if (Engine.GamerModeActive)
+        {
+            Navigate(AppPage.GamingMode);
+            return;
+        }
+        if (!AskConfirm(
+            "Ativar o Modo Gamer (Desempenho Máximo) agora?\n\n" +
+            "• Plano Ignite Máximo (100% núcleos ativos, Turbo Boost Agressivo, clock deslimitado)\n" +
+            "• Modo de Jogo do Windows ativado + PCIe/USB em baixa latência\n" +
+            "• Apps ociosos silenciados em EcoQoS (sem tocar em anti-cheats)\n\n" +
+            "100% reversível em 1 clique.",
+            "Ignite Pro 8.0 • Ativar Modo Gamer", "Ativar Modo Gamer"))
+            return;
+
+        _page = AppPage.GamingMode;
+        var (ok, msg) = Engine.ActivateGamerExtremeMode(true);
+        if (ok)
+        {
+            if (_gamerAutoRedTheme) _theme = AppTheme.Gamer;
+            NotifySuccess(msg, "Ignite Pro 8.0 • Modo Gamer Ativo");
+        }
+        else
+        {
+            NotifyWarning(msg, "Ignite Pro 8.0 • Modo Gamer");
+        }
+        BuildShellAndDraw();
+    }
+
+    private void ActivateLiveFromDashboard()
+    {
+        if (LiveStreamEngine.LiveModeActive)
+        {
+            Navigate(AppPage.LiveStream);
+            return;
+        }
+        _page = AppPage.LiveStream;
+        var (ok, msg) = LiveStreamEngine.ActivateLiveMode(_liveTameAuxiliaries, _liveSilenceBgAndRam, disableGameDvr: true);
+        if (ok) NotifySuccess(msg, "Ignite Pro 8.0 • Modo Live No Ar");
+        else NotifyWarning(msg, "Ignite Pro 8.0 • Modo Live");
+        BuildShellAndDraw();
+    }
+
+    /// <summary>
+    /// True All-in-One Complete Optimization from the Dashboard:
+    /// Integrates Disk Temp Cleanup + RAM Working Set Trim + Windows Game Mode + ALL pending Debloat tweaks
+    /// and unnecessary Windows bloatware removal (automatically skipping anything already applied!).
+    /// </summary>
+    private async Task RunCompleteAllInOneOptimizationAsync()
+    {
+        if (_busy) return;
+        EnsureDebloatDefaults();
+
+        // Discover pending bloatware UWP apps if not yet loaded
+        if (_cachedDebloatInstalledApps == null)
+        {
+            _footerBar.Visibility = Visibility.Visible;
+            _footerStatus.Text = "Analisando otimizações pendentes do sistema…";
+            _footerProgress.IsIndeterminate = true;
+            try { _cachedDebloatInstalledApps = await Task.Run(() => Engine.InstalledApps()); }
+            catch { _cachedDebloatInstalledApps = new HashSet<string>(StringComparer.OrdinalIgnoreCase); }
+            _footerProgress.IsIndeterminate = false;
+            _footerBar.Visibility = Visibility.Collapsed;
+        }
+
+        var pendingTweaks = DebloatEngine.SystemTweaks
+            .Where(t => t.DefaultSelected && !IsDebloatTweakAlreadyApplied(t))
+            .ToList();
+
+        var pendingApps = Apps
+            .Where(kv => _cachedDebloatInstalledApps.Contains(kv.Key) &&
+                         _debloatAppSelection.TryGetValue(kv.Key, out bool sel) && sel)
+            .ToList();
+
+        string msg =
+            "A Otimização Completa do Ignite Pro 8.0 integra tudo em uma única sequência segura:\n\n" +
+            "• Limpeza de arquivos temporários do usuário (%TEMP%)\n" +
+            "• Limpeza inteligente de Memória RAM (Working Sets ociosos)\n" +
+            "• Modo de Jogo do Windows ativado\n" +
+            (pendingTweaks.Count > 0
+                ? $"• {pendingTweaks.Count} otimização(ões) de Debloat pendentes (OneDrive, Copilot, Telemetria, Serviços)\n"
+                : "• Debloat do sistema: ✓ Tudo já aplicado (nada será refeito)\n") +
+            (pendingApps.Count > 0
+                ? $"• {pendingApps.Count} app(s) bloatware da Microsoft para remover\n"
+                : "• Apps Bloatware: ✓ Nenhum pendente\n") +
+            "\nItens já aplicados são pulados automaticamente. Store, Defender, WebView2 e seus arquivos pessoais permanecem 100% protegidos.";
+
+        if (!AskConfirm(msg, "Ignite Pro 8.0 • Otimização Completa", "Executar Otimização Completa"))
+            return;
+
+        // Phase 1: Instant 0-UAC safe optimizations (Temp Cleanup + RAM Trim + Windows Game Mode)
+        var (cleanedFiles, freedMb, trimCount, trimMb) = await Task.Run(() =>
+        {
+            int files = 0;
+            long bytes = 0;
+            try
+            {
+                string tmp = Path.GetTempPath();
+                foreach (var f in Directory.EnumerateFiles(tmp))
+                {
+                    try
+                    {
+                        var fi = new FileInfo(f);
+                        long len = fi.Length;
+                        fi.Delete();
+                        files++;
+                        bytes += len;
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+
+            try { Engine.Change("gamemode_win", "1", "Otimização Completa: Modo de Jogo do Windows"); } catch { }
+            var (tc, tm) = ProcessManager.TrimIdleUserWorkingSets(new HashSet<int> { Process.GetCurrentProcess().Id });
+            return (files, bytes / (1024.0 * 1024.0), tc, tm);
+        });
+
+        // Phase 2: If there are pending Debloat tweaks or bloatware apps, launch the 1-UAC Debloat Wizard
+        if (pendingTweaks.Count > 0 || pendingApps.Count > 0)
+        {
+            var wizardItems = new List<DebloatWizardItem>();
+            string batchId = "fullopt-" + DateTime.UtcNow.ToString("HHmmss");
+            int seq = 0;
+
+            foreach (var item in pendingTweaks)
+            {
+                var tw = item;
+                int mySeq = ++seq;
+                wizardItems.Add(new DebloatWizardItem
+                {
+                    Key = tw.Id,
+                    Name = tw.Name,
+                    KindLabel = tw.Category,
+                    IconKey = tw.IconKey,
+                    Description = tw.Description,
+                    VisualGuideTip = tw.VisualGuide,
+                    ExecuteWork = () => Engine.Change(tw.Id, "1", "Otimização Completa • " + tw.Name, batchId, mySeq)
+                });
+            }
+            foreach (var kv in pendingApps)
+            {
+                string key = kv.Key;
+                string title = kv.Value;
+                string desc = AppDescriptions.TryGetValue(key, out var d) ? d : "App opcional pré-instalado da Microsoft.";
+                int mySeq = ++seq;
+                wizardItems.Add(new DebloatWizardItem
+                {
+                    Key = key,
+                    Name = title,
+                    KindLabel = "App Bloatware",
+                    IconKey = "apps",
+                    Description = desc,
+                    VisualGuideTip = $"Remove o app opcional '{title}'. Reinstalável na Microsoft Store.",
+                    ExecuteWork = () => Engine.Change(key, "0", "Otimização Completa • " + title, batchId, mySeq)
+                });
+            }
+
+            var wiz = new DebloatWizardWindow(this, _pal, wizardItems, previewOnly: false);
+            wiz.ShowDialog();
+            if (wiz.AnyApplied)
+            {
+                _cachedDebloatInstalledApps = null;
+                _cachedInstalledApps = null;
+            }
+        }
+
+        await SampleTelemetryAsync();
+        NotifySuccess(
+            $"Otimização Completa finalizada!\n\n" +
+            $"• Temporários removidos: {cleanedFiles} arquivo(s) ({freedMb:F1} MB livres)\n" +
+            $"• Memória RAM otimizada: {trimCount} processo(s) ({trimMb:F0} MB liberados)\n" +
+            $"• Modo de Jogo do Windows: Ativado\n" +
+            $"• Debloat & Bloatware pendentes: revisados/aplicados com 1 único UAC.",
+            "Ignite Pro 8.0 • Otimização Concluída");
+        BuildShellAndDraw();
     }
 
     private void BuildLightDashboardCards()
