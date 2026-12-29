@@ -16,17 +16,64 @@ public partial class MainWindow
     private bool _searchingWhql;
     private string _driverSearch = "";
     private string _driverCategory = "Todos";
+    private int _driversSubTab = 0; // 0 = Drivers WHQL, 1 = Programas & Runtimes
+    private string _softCategory = "Todos";
+    private string _softSearch = "";
+    private readonly HashSet<string> _selectedSoftIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    private HashSet<string> _detectedInstalledSoftIds;
 
     private async void BuildDriversPage()
     {
         int gen = _generation;
         int pendingCount = _lastWhqlResult?.Updates?.Count ?? 0;
 
+        UIElement headerAction = _driversSubTab == 0
+            ? (UIElement)MakePrimaryButton("refresh", _searchingWhql ? "Verificando…" : "Verificar Drivers", () => _ = SearchWhqlDriversAsync(autoPromptInstall: false), capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13)
+            : MakePrimaryButton("download",
+                _selectedSoftIds.Count > 0 ? $"Instalar Selecionados ({_selectedSoftIds.Count})" : "Selecionar Kit Pós-Formatação",
+                () =>
+                {
+                    if (_selectedSoftIds.Count > 0) LaunchSelectedSoftwareInstall();
+                    else SelectPostFormatKit();
+                },
+                capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13);
+
         _body.Children.Add(MakePageHeader(
-            "Ignite Pro / Sistema & Apps / Drivers",
-            "Drivers & Hardware (WHQL)",
-            "Verificação de drivers do computador, instalação em 1 clique de todos os drivers pendentes (WHQL oficial) e backup seguro pnputil.",
-            MakePrimaryButton("refresh", _searchingWhql ? "Verificando…" : "Verificar Drivers", () => _ = SearchWhqlDriversAsync(autoPromptInstall: false), capsule: _theme == AppTheme.Gamer, height: 38, fontSize: 13)));
+            _driversSubTab == 0 ? "Ignite Pro / Sistema & Apps / Drivers" : "Ignite Pro / Sistema & Apps / Drivers / Programas",
+            _driversSubTab == 0 ? "Drivers & Hardware (WHQL)" : "Programas, Runtimes & Drivers de GPU",
+            _driversSubTab == 0
+                ? "Verificação de drivers do computador, instalação em 1 clique de todos os drivers pendentes (WHQL oficial) e backup seguro pnputil."
+                : "Pré-instale em 1 clique programas essenciais (Discord, Chrome, Brave, WinRAR, 7-Zip), Visual C++, DirectX e drivers oficiais AMD Adrenalin / NVIDIA / Intel.",
+            headerAction));
+
+        // 2-Tab Sub-Navigation Strip (Drivers WHQL vs Programas & Runtimes)
+        var subTabGrid = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+        subTabGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        subTabGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var tabSpecs = new[]
+        {
+            (0, "driver", "Drivers do PC (WHQL)"),
+            (1, "apps",   "Programas & Runtimes (Pré-instalação)")
+        };
+        foreach (var ts in tabSpecs)
+        {
+            int idx = ts.Item1;
+            bool active = _driversSubTab == idx;
+            UIElement tb = active
+                ? MakePrimaryButton(ts.Item2, ts.Item3, () => { _driversSubTab = idx; BuildShellAndDraw(); }, capsule: false, height: 36, fontSize: 12.5)
+                : MakeSecondaryButton(ts.Item3, () => { _driversSubTab = idx; BuildShellAndDraw(); }, 36, 12.5, iconKey: ts.Item2);
+            if (tb is FrameworkElement fe) fe.Margin = new Thickness(idx == 0 ? 0 : 6, 0, idx == 0 ? 6 : 0, 0);
+            Grid.SetColumn(tb, idx);
+            subTabGrid.Children.Add(tb);
+        }
+        _body.Children.Add(subTabGrid);
+
+        if (_driversSubTab == 1)
+        {
+            await BuildSoftwareCatalogSubTabAsync(gen);
+            return;
+        }
 
         if (_cachedDrivers == null)
         {
@@ -409,6 +456,316 @@ public partial class MainWindow
                 ConfirmAndInstallAllPendingDrivers();
             else
                 NotifySuccess(_lastWhqlResult.StatusMessage, "Ignite Pro • Drivers WHQL");
+        }
+    }
+
+    // =========================================================================
+    // SUB-ABA: PROGRAMAS, RUNTIMES (C++ / DIRECTX) & DRIVERS OFICIAIS DE GPU
+    // =========================================================================
+    private async Task BuildSoftwareCatalogSubTabAsync(int gen)
+    {
+        if (_detectedInstalledSoftIds == null)
+        {
+            _body.Children.Add(MakeCard(new TextBlock
+            {
+                Text = "Verificando quais programas e runtimes já estão instalados neste computador…",
+                Foreground = _pal.TextMuted,
+                FontSize = 12,
+                Margin = new Thickness(4, 12, 4, 12)
+            }));
+            var detected = await Task.Run(() =>
+            {
+                try
+                {
+                    var apps = AppUninstaller.DiscoverAllApps();
+                    return SoftwareCatalogEngine.DetectInstalledItemIds(apps.Select(a => a.Name));
+                }
+                catch { return new HashSet<string>(StringComparer.OrdinalIgnoreCase); }
+            });
+            if (gen != _generation) return;
+            _detectedInstalledSoftIds = detected;
+            BuildShellAndDraw();
+            return;
+        }
+
+        string gpuName = _snap?.GpuName ?? "";
+        string gpuVendor = SoftwareCatalogEngine.DetectGpuVendor(gpuName);
+        bool wingetOk = SoftwareCatalogEngine.IsWingetAvailable();
+        int installedCount = _detectedInstalledSoftIds.Count;
+        int selectedCount = _selectedSoftIds.Count;
+
+        // 1. Hero Card: Detected GPU + Post-Format Kit + Install Selected Button
+        var heroGrid = new Grid();
+        heroGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        heroGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var hl = new StackPanel { Margin = new Thickness(0, 0, 12, 0) };
+        var hTop = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        hTop.Children.Add(VectorIcons.Create("apps", _pal.Accent, 18));
+        hTop.Children.Add(new TextBlock
+        {
+            Text = selectedCount > 0
+                ? $"Fila de Pré-instalação — {selectedCount} item(ns) marcado(s)"
+                : $"Central de Pré-instalação — {SoftwareCatalogEngine.Catalog.Length} itens oficiais ({installedCount} já instalados)",
+            Foreground = _pal.TextPrimary,
+            FontSize = 14,
+            FontWeight = FontWeights.Bold,
+            Margin = new Thickness(8, 0, 10, 0)
+        });
+        if (!string.IsNullOrEmpty(gpuVendor))
+        {
+            hTop.Children.Add(MakeBadge($"GPU: {gpuName}", accentStyle: true));
+        }
+        hl.Children.Add(hTop);
+        hl.Children.Add(new TextBlock
+        {
+            Text = wingetOk
+                ? "Instalação silenciosa direto do catálogo oficial Microsoft winget e portais dos fabricantes (AMD, NVIDIA, Intel) — sem anúncios ou instaladores modificados."
+                : "Alguns programas abrirão o site oficial do fabricante porque o utilitário winget não foi localizado neste Windows.",
+            Foreground = _pal.TextMuted,
+            FontSize = 11.5,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 4, 0, 0)
+        });
+        heroGrid.Children.Add(hl);
+
+        var hBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var kitBtn = MakeSecondaryButton("Kit Pós-Formatação", SelectPostFormatKit, 34, 11.5, iconKey: "check", variant: "success");
+        kitBtn.Margin = new Thickness(0, 0, 8, 0);
+        hBtns.Children.Add(kitBtn);
+
+        if (selectedCount > 0)
+        {
+            var clrBtn = MakeSecondaryButton("Limpar", () => { _selectedSoftIds.Clear(); BuildShellAndDraw(); }, 34, 11.5, iconKey: "trash");
+            clrBtn.Margin = new Thickness(0, 0, 8, 0);
+            hBtns.Children.Add(clrBtn);
+            hBtns.Children.Add(MakePrimaryButton("download", $"Instalar ({selectedCount})", LaunchSelectedSoftwareInstall, capsule: true, height: 34, fontSize: 12));
+        }
+        Grid.SetColumn(hBtns, 1);
+        heroGrid.Children.Add(hBtns);
+
+        var heroCard = MakeCard(heroGrid, new Thickness(15, 12, 15, 12));
+        heroCard.BorderBrush = _pal.Accent;
+        heroCard.Margin = new Thickness(0, 0, 0, 10);
+        _body.Children.Add(heroCard);
+
+        // 2. Search + Category Filter Pills (compact labels on 1 row)
+        var filterRow = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+        filterRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(220) });
+        filterRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        filterRow.Children.Add(MakeSearchBoxWithPlaceholder(_softSearch, "Pesquisar Discord, Chrome, C++, AMD…", out var sSearchBox));
+
+        var pills = new WrapPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        var catMap = new[]
+        {
+            Tuple.Create("Todos", "Todos"),
+            Tuple.Create("GPU & Drivers Oficiais", "GPU"),
+            Tuple.Create("Runtimes (C++ / DirectX)", "Runtimes"),
+            Tuple.Create("Navegadores", "Navegadores"),
+            Tuple.Create("Utilitários Essenciais", "Utilitários"),
+            Tuple.Create("Comunicação & Jogos", "Jogos"),
+            Tuple.Create("Mídia & Captura", "Mídia")
+        };
+        foreach (var cm in catMap)
+        {
+            string cKey = cm.Item1;
+            string cLbl = cm.Item2;
+            UIElement b = _softCategory == cKey
+                ? MakePrimaryButton(null, cLbl, () => { _softCategory = cKey; BuildShellAndDraw(); }, capsule: true, height: 26, fontSize: 11)
+                : MakeSecondaryButton(cLbl, () => { _softCategory = cKey; BuildShellAndDraw(); }, 26, 11);
+            var wrap = new Border { Margin = new Thickness(4, 0, 0, 0), Child = b };
+            pills.Children.Add(wrap);
+        }
+        Grid.SetColumn(pills, 1);
+        filterRow.Children.Add(pills);
+        _body.Children.Add(filterRow);
+
+        var catalogHost = new StackPanel();
+        _body.Children.Add(catalogHost);
+
+        Action renderCatalog = () =>
+        {
+            catalogHost.Children.Clear();
+            string q = (_softSearch ?? "").Trim();
+
+            var filtered = SoftwareCatalogEngine.Catalog.Where(item =>
+            {
+                if (_softCategory != "Todos" && item.Category != _softCategory) return false;
+                if (!string.IsNullOrEmpty(q))
+                    return item.Name.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                           item.Vendor.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                           item.Description.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                           item.Category.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0;
+                return true;
+            }).ToList();
+
+            if (filtered.Count == 0)
+            {
+                catalogHost.Children.Add(MakeCard(new TextBlock
+                {
+                    Text = "Nenhum programa ou runtime encontrado para este filtro.",
+                    Foreground = _pal.TextMuted,
+                    FontSize = 12,
+                    Margin = new Thickness(4, 10, 4, 10)
+                }));
+                return;
+            }
+
+            foreach (var grp in filtered.GroupBy(i => i.Category))
+            {
+                var gSp = new StackPanel();
+                var gHead = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+                gHead.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                gHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                gHead.Children.Add(new TextBlock { Text = grp.Key, Foreground = _pal.TextPrimary, FontSize = 13.5, FontWeight = FontWeights.Bold });
+                var gCnt = MakeBadge($"{grp.Count()} item(ns)");
+                Grid.SetColumn(gCnt, 1);
+                gHead.Children.Add(gCnt);
+                gSp.Children.Add(gHead);
+
+                // Sort detected GPU first inside GPU category
+                var ordered = grp.Key == "GPU & Drivers Oficiais" && !string.IsNullOrEmpty(gpuVendor)
+                    ? grp.OrderByDescending(i => string.Equals(i.GpuVendorHint, gpuVendor, StringComparison.OrdinalIgnoreCase)).ToList()
+                    : grp.ToList();
+
+                bool first = true;
+                foreach (var it in ordered)
+                {
+                    if (!first) gSp.Children.Add(new Border { Height = 1, Background = _pal.Divider });
+                    first = false;
+
+                    var item = it;
+                    bool isInstalled = _detectedInstalledSoftIds.Contains(item.Id);
+                    bool isMyGpu = !string.IsNullOrEmpty(gpuVendor) && string.Equals(item.GpuVendorHint, gpuVendor, StringComparison.OrdinalIgnoreCase);
+                    bool isSelected = _selectedSoftIds.Contains(item.Id);
+
+                    var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+
+                    if (isMyGpu)
+                    {
+                        var gpuBadge = MakeBadge("★ Sua GPU Detectada", accentStyle: true);
+                        gpuBadge.Margin = new Thickness(0, 0, 6, 0);
+                        right.Children.Add(gpuBadge);
+                    }
+
+                    if (isInstalled)
+                    {
+                        var okSp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                        okSp.Children.Add(VectorIcons.Create("check", ThemePalette.B("#22C55E"), 11));
+                        okSp.Children.Add(new TextBlock
+                        {
+                            Text = "Instalado",
+                            Foreground = ThemePalette.B(_theme == AppTheme.Light ? "#15803D" : "#86EFAC"),
+                            FontSize = 10.5,
+                            FontWeight = FontWeights.SemiBold,
+                            Margin = new Thickness(4, 0, 0, 0)
+                        });
+                        var okPill = new Border
+                        {
+                            Background = ThemePalette.B(_theme == AppTheme.Light ? "#F0FDF4" : "#1C22C55E"),
+                            BorderBrush = ThemePalette.B(_theme == AppTheme.Light ? "#BBF7D0" : "#5522C55E"),
+                            BorderThickness = new Thickness(1),
+                            CornerRadius = new CornerRadius(10),
+                            Padding = new Thickness(8, 2.5, 9, 2.5),
+                            Margin = new Thickness(0, 0, 8, 0),
+                            Child = okSp
+                        };
+                        right.Children.Add(okPill);
+                    }
+                    else
+                    {
+                        var srcBdg = MakeBadge(item.IsWebPortalOnly ? "Portal Oficial" : "winget Oficial");
+                        srcBdg.Margin = new Thickness(0, 0, 8, 0);
+                        right.Children.Add(srcBdg);
+                    }
+
+                    // Individual 1-click Install / Open Official Portal button
+                    var singleBtn = MakeSecondaryButton(
+                        item.IsWebPortalOnly ? "Baixar Oficial" : (isInstalled ? "Reinstalar" : "Instalar"),
+                        () => LaunchSoftwareInstallList(new List<CuratedSoftwareItem> { item }),
+                        26, 11,
+                        iconKey: item.IsWebPortalOnly ? "external" : "download",
+                        variant: isMyGpu ? "accent" : "default");
+                    singleBtn.Margin = new Thickness(0, 0, 8, 0);
+                    right.Children.Add(singleBtn);
+
+                    // Toggle to include in multi-install batch
+                    if (!item.IsWebPortalOnly)
+                    {
+                        right.Children.Add(Gauges.CreateToggleSwitch(_pal, isSelected, on =>
+                        {
+                            if (on) _selectedSoftIds.Add(item.Id);
+                            else _selectedSoftIds.Remove(item.Id);
+                            BuildShellAndDraw();
+                        }, "Selecionar " + item.Name));
+                    }
+
+                    gSp.Children.Add(MakeSettingRow(item.IconKey, item.Name, $"{item.Vendor} • {item.Description}", right, titleWidth: 265));
+                }
+
+                var gCard = MakeCard(gSp, new Thickness(14, 10, 14, 8));
+                gCard.Margin = new Thickness(0, 0, 0, 10);
+                catalogHost.Children.Add(gCard);
+            }
+        };
+
+        sSearchBox.TextChanged += (s, e) => { _softSearch = sSearchBox.Text; renderCatalog(); };
+        renderCatalog();
+    }
+
+    private void SelectPostFormatKit()
+    {
+        _selectedSoftIds.Clear();
+        foreach (var item in SoftwareCatalogEngine.Catalog)
+        {
+            if (item.RecommendedPostFormat && !item.IsWebPortalOnly)
+            {
+                if (_detectedInstalledSoftIds == null || !_detectedInstalledSoftIds.Contains(item.Id))
+                    _selectedSoftIds.Add(item.Id);
+            }
+        }
+        // If everything in the default kit is already installed, still select Visual C++ + DirectX so user sees the kit immediately
+        if (_selectedSoftIds.Count == 0)
+        {
+            _selectedSoftIds.Add("rt_vcredist_all");
+            _selectedSoftIds.Add("rt_directx");
+        }
+        BuildShellAndDraw();
+    }
+
+    private void LaunchSelectedSoftwareInstall()
+    {
+        var list = SoftwareCatalogEngine.Catalog.Where(i => _selectedSoftIds.Contains(i.Id)).ToList();
+        if (list.Count == 0) return;
+        LaunchSoftwareInstallList(list);
+    }
+
+    private void LaunchSoftwareInstallList(List<CuratedSoftwareItem> items)
+    {
+        if (items == null || items.Count == 0) return;
+        if (items.Count == 1 && items[0].IsWebPortalOnly)
+        {
+            LaunchExternal(items[0].OfficialUrl);
+            return;
+        }
+
+        string summary = string.Join("\n", items.Take(10).Select(i => $"• {i.Name} ({i.Vendor})"));
+        if (items.Count > 10) summary += $"\n… e mais {items.Count - 10} item(ns).";
+
+        if (!AskConfirm(
+            $"Instalar {items.Count} programa(s)/runtime(s) diretamente pelas fontes oficiais (Microsoft winget)?\n\n{summary}\n\nO progresso ao vivo mostrará cada item sendo baixado e instalado sem abrir telas pretas.",
+            "Ignite Pro • Pré-instalação Oficial",
+            "Instalar Agora"))
+            return;
+
+        var dlg = new SoftwareInstallProgressWindow(this, _pal, items, previewOnly: false);
+        dlg.ShowDialog();
+        if (dlg.InstalledCount > 0)
+        {
+            foreach (var it in items) _selectedSoftIds.Remove(it.Id);
+            _detectedInstalledSoftIds = null;
+            BuildShellAndDraw();
         }
     }
 }
