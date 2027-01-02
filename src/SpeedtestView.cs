@@ -143,11 +143,11 @@ public partial class MainWindow
         bDnsCf.Margin = new Thickness(0, 0, 8, 6);
         netTools.Children.Add(bDnsCf);
 
-        var bFlush = MakeSecondaryButton("Limpar Cache DNS (flushdns)", () =>
+        var bFlush = MakeSecondaryButton("Limpar Cache DNS (flushdns)", async () =>
         {
             try
             {
-                Engine.Cmd("ipconfig.exe", "/flushdns");
+                await Task.Run(() => Engine.Cmd("ipconfig.exe", "/flushdns"));
                 NotifySuccess("Cache DNS limpo com sucesso (ipconfig /flushdns).", "Ignite Pro • Rede");
             }
             catch (Exception ex) { NotifyError("Erro ao limpar DNS: " + ex.Message); }
@@ -165,11 +165,16 @@ public partial class MainWindow
         double targetMbps = 0;
         string displayPhase = "PRONTO";
         var smoothTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(22) };
+        double lastRenderedMbps = -1;
+        string lastRenderedPhase = "";
         smoothTimer.Tick += (s, e) =>
         {
             double diff = targetMbps - displayMbps;
             if (Math.Abs(diff) < 0.05) displayMbps = targetMbps;
             else displayMbps += diff * 0.22;
+            if (Math.Abs(displayMbps - lastRenderedMbps) < 0.02 && displayPhase == lastRenderedPhase) return;
+            lastRenderedMbps = displayMbps;
+            lastRenderedPhase = displayPhase;
             updDial(displayMbps, displayPhase);
         };
 

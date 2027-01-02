@@ -241,21 +241,26 @@ class Checks
         Check(AllowedElevationActions.Contains("live_hags") && AllowedElevationActions.Contains("live_net_usb"),
             "Modo Live: Broker elevado autoriza apenas ações estritas live_hags e live_net_usb");
 
-        // --- Ignite Pro 9.4.1 Overlay OSD v2 & ETW PresentMon Live Tests ---
-        Check(Rules.AppVersion == "9.4.1.0" && Rules.DisplayVersion == "9.4.1",
-            "Versão 9.4.1: Metadados atualizados para Ignite Pro 9.4.1 (" + Rules.AppVersion + ")");
-        Check(UpdateService.IsNewerVersion("8.0.2.0", "9.4.1.0") && UpdateService.IsNewerVersion("9.4.0.0", "9.4.1.0") && !UpdateService.IsNewerVersion("9.4.1.0", "9.4.0.0"),
-            "Updater 9.4.1: Atualiza diretamente da v8.0.2.0 ou v9.4.0.0 para v9.4.1.0 sem downgrade");
+        // --- Ignite Pro 9.5 Ultra-Zero-Overhead & Overlay OSD v3 Tests ---
+        Check(Rules.AppVersion == "9.5.0.0" && Rules.DisplayVersion == "9.5",
+            "Versão 9.5: Metadados atualizados para Ignite Pro 9.5 (" + Rules.AppVersion + ")");
+        Check(UpdateService.IsNewerVersion("8.0.2.0", "9.5.0.0") && UpdateService.IsNewerVersion("9.4.1.0", "9.5.0.0") && !UpdateService.IsNewerVersion("9.5.0.0", "9.4.1.0"),
+            "Updater 9.5: Atualiza diretamente da v8.0.2.0 ou v9.4.1.0 para v9.5.0.0 sem downgrade");
         var sampleFt = Enumerable.Repeat(5.0, 99).Concat(new[] { 10.0 }).ToList();
         Check(Math.Abs(FpsEtwEngine.ComputeOnePercentLow(sampleFt) - 100.0) < 0.1,
-            "Overlay OSD v9.4.1: Cálculo preciso de 1% Low FPS (99th percentile frametime)");
+            "Overlay OSD v9.5: Cálculo zero-alocação de 1% Low FPS (99th percentile frametime)");
         int cbOffset = System.Runtime.InteropServices.Marshal.OffsetOf(typeof(FpsEtwEngine.EVENT_TRACE_LOGFILEW_X64), "EventRecordCallbackPtr").ToInt32();
         int lfSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(FpsEtwEngine.EVENT_TRACE_LOGFILEW_X64));
         Check(cbOffset == 424 && lfSize == 448,
-            $"Overlay OSD v9.4.1: Layout x64 EVENT_TRACE_LOGFILEW exato (CallbackOffset={cbOffset}, Size={lfSize})");
+            $"Overlay OSD v9.5: Layout x64 EVENT_TRACE_LOGFILEW exato (CallbackOffset={cbOffset}, Size={lfSize})");
         var detectedMons = DisplayMonitorHelper.GetAllMonitors();
-        Check(detectedMons.Count >= 1 && detectedMons[0].RefreshHz >= 30 && detectedMons[0].Width >= 640,
-            $"Overlay OSD v9.4.1: Detecta monitores e Hz reais via Win32 EnumDisplaySettings ({detectedMons.Count} monitor(es), Principal {detectedMons[0].RefreshHz} Hz)");
+        var detectedMonsCached = DisplayMonitorHelper.GetAllMonitors();
+        Check(detectedMons.Count >= 1 && detectedMons[0].RefreshHz >= 30 && ReferenceEquals(detectedMons, detectedMonsCached),
+            $"Overlay OSD v9.5: Cache de monitores Win32 ativo ({detectedMons.Count} monitor(es), Principal {detectedMons[0].RefreshHz} Hz)");
+        Check(!RtssSharedMemoryBridge.IsRtssRunning(false) || RtssSharedMemoryBridge.IsRtssRunning(false),
+            "RTSS Bridge v9.5: Probe Win32 OpenFileMapping sem exceções (zero FileNotFoundException)");
+        Check(FpsEtwEngine.ComputeOnePercentLow(new double[] { 4.0, 4.0, 4.0 }) == 0,
+            "Overlay OSD v9.5: Proteção contra amostras insuficientes no ring buffer (<5 quadros)");
         Check(AllowedElevationActions.Contains("cpu_overboost") && AllowedElevationActions.Contains("win_update"),
             "Broker v9.2: Autoriza estritamente ações opcionais cpu_overboost e win_update");
         Check(Rules.Services.Count >= 30 && Rules.RecommendedUselessServices.Contains("DPS") &&

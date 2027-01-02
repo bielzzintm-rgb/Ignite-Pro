@@ -67,7 +67,19 @@ public class ThemePalette
         return g;
     }
 
+    private static readonly System.Collections.Generic.Dictionary<AppTheme, ThemePalette> _paletteCache =
+        new System.Collections.Generic.Dictionary<AppTheme, ThemePalette>();
+    private Style _cachedScrollBarStyle;
+
     public static ThemePalette Create(AppTheme kind)
+    {
+        if (_paletteCache.TryGetValue(kind, out var cached)) return cached;
+        var built = CreateUncached(kind);
+        _paletteCache[kind] = built;
+        return built;
+    }
+
+    private static ThemePalette CreateUncached(AppTheme kind)
     {
         if (kind == AppTheme.Light)
         {
@@ -236,6 +248,7 @@ public class ThemePalette
     /// </summary>
     public Style BuildScrollBarStyle()
     {
+        if (_cachedScrollBarStyle != null) return _cachedScrollBarStyle;
         string trackBgHex = Kind == AppTheme.Light ? "#00FFFFFF" : "#00FFFFFF";
         string thumbIdleHex = Kind == AppTheme.Light ? "#CBD5E1" : Kind == AppTheme.Gamer ? "#6B2435" : "#354463";
         string thumbHoverHex = Kind == AppTheme.Light ? "#94A3B8" : Kind == AppTheme.Gamer ? "#FF2A4B" : "#F43F5E";
@@ -325,6 +338,7 @@ public class ThemePalette
   </Style.Triggers>
 </Style>";
 
-        return (Style)System.Windows.Markup.XamlReader.Parse(xaml);
+        _cachedScrollBarStyle = (Style)System.Windows.Markup.XamlReader.Parse(xaml);
+        return _cachedScrollBarStyle;
     }
 }

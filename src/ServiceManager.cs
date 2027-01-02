@@ -175,15 +175,31 @@ public static class ServiceManager
         {
             item.Status = sc.Status;
             item.StatusText = TranslateStatus(sc.Status);
-            foreach (var dep in sc.ServicesDependedOn) item.DependsOn.Add(dep.ServiceName);
-            foreach (var d in sc.DependentServices)
+            var depsOn = sc.ServicesDependedOn;
+            if (depsOn != null)
             {
-                item.Dependents.Add(d.ServiceName);
-                try
+                foreach (var dep in depsOn)
                 {
-                    if (d.Status != ServiceControllerStatus.Stopped) item.HasActiveDependents = true;
+                    try { item.DependsOn.Add(dep.ServiceName); }
+                    finally { try { dep.Dispose(); } catch { } }
                 }
-                catch { item.HasActiveDependents = true; }
+            }
+            var depSvcs = sc.DependentServices;
+            if (depSvcs != null)
+            {
+                foreach (var d in depSvcs)
+                {
+                    try
+                    {
+                        item.Dependents.Add(d.ServiceName);
+                        try
+                        {
+                            if (d.Status != ServiceControllerStatus.Stopped) item.HasActiveDependents = true;
+                        }
+                        catch { item.HasActiveDependents = true; }
+                    }
+                    finally { try { d.Dispose(); } catch { } }
+                }
             }
         }
         catch (Exception ex)

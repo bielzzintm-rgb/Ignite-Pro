@@ -16,6 +16,7 @@ public partial class MainWindow
     private bool _overlayDragMode;
     private FpsMetricsSnapshot _lastFpsSnap;
     private Border _overlayPreviewHost;
+    private OverlayOsdWindow.RetainedOsdVisual _overlayPreviewRetained;
     private readonly Dictionary<string, TextBlock> _overlayTableCells = new Dictionary<string, TextBlock>(StringComparer.OrdinalIgnoreCase);
 
     private void EnsureOverlayConfigLoaded()
@@ -58,19 +59,22 @@ public partial class MainWindow
                 };
             }
             _overlayWin.SetDragMode(_overlayDragMode);
+            _overlayWin.StartHooks();
             _lastFpsSnap = FpsEtwEngine.ReadSnapshot(_overlayCfg.TargetMonitor);
             _overlayWin.UpdateConfigAndRender(_overlayCfg, _snap, _lastFpsSnap);
             if (!_overlayWin.IsVisible) _overlayWin.Show();
             _overlayWin.EnsureTopmostNow();
+            if (!_timer.IsEnabled) _timer.Start();
             _overlayTimer.Start();
         }
         else
         {
             _overlayDragMode = false;
             _overlayTimer.Stop();
-            try { _overlayWin?.Hide(); } catch { }
+            try { _overlayWin?.StopHooks(); _overlayWin?.Hide(); } catch { }
             try { RtssSharedMemoryBridge.ReleaseOsd(); } catch { }
             FpsEtwEngine.Stop();
+            if (!IsVisible) _timer.Stop();
         }
 
         if (_page == AppPage.OverlayOsd)
@@ -85,16 +89,23 @@ public partial class MainWindow
             _lastFpsSnap = FpsEtwEngine.ReadSnapshot(_overlayCfg.TargetMonitor);
             _overlayWin?.UpdateConfigAndRender(_overlayCfg, _snap, _lastFpsSnap);
 
-            if (_overlayCfg.RtssMirrorEnabled && RtssSharedMemoryBridge.IsRtssRunning())
+            if (_overlayCfg.RtssMirrorEnabled)
             {
-                string rtssTxt = OverlayOsdWindow.BuildRtssFormattedText(_overlayCfg, _snap, _lastFpsSnap);
-                RtssSharedMemoryBridge.UpdateOsd(rtssTxt);
+                if (RtssSharedMemoryBridge.IsRtssRunning())
+                {
+                    string rtssTxt = OverlayOsdWindow.BuildRtssFormattedText(_overlayCfg, _snap, _lastFpsSnap);
+                    RtssSharedMemoryBridge.TryUpdateOsd(rtssTxt);
+                }
             }
 
-            if (_page == AppPage.OverlayOsd)
+            if (IsVisible && _page == AppPage.OverlayOsd)
             {
-                if (_overlayPreviewHost != null)
-                    _overlayPreviewHost.Child = OverlayOsdWindow.BuildOsdVisual(_overlayCfg, _snap, _lastFpsSnap, _overlayDragMode);
+                if (_overlayPreviewHost != null && _overlayPreviewRetained != null)
+                {
+                    var prevRoot = _overlayPreviewRetained.Update(_overlayCfg, _snap, _lastFpsSnap, _overlayDragMode);
+                    if (!ReferenceEquals(_overlayPreviewHost.Child, prevRoot))
+                        _overlayPreviewHost.Child = prevRoot;
+                }
                 foreach (var kv in _overlayTableCells)
                     kv.Value.Text = ReadLiveMetricValueForTable(kv.Key);
             }
@@ -133,7 +144,7 @@ public partial class MainWindow
             case "net_speed": return $"↓ {(double.IsNaN(s.NetDownloadMbps) ? 0 : s.NetDownloadMbps):0.0} • ↑ {(double.IsNaN(s.NetUploadMbps) ? 0 : s.NetUploadMbps):0.0} Mbps";
             case "disk_free": return $"{s.SystemDriveFreeGb:0} GB livres de {s.SystemDriveTotalGb:0} GB (C:)";
             case "clock_uptime": return $"{DateTime.Now:HH:mm:ss} • Up {Rules.FormatTaskManagerUptime(TimeSpan.FromMilliseconds(GetTickCount64()))}";
-            case "timer_islc": return $"{IslcTimerEngine.GetStatus().CurrentTimerMs:0.00} ms";
+            case "timer_islc": return $"{IslcTimerEngine.QueryTimerResolution().currentMs:0.00} ms";
             default: return "—";
         }
     }
@@ -203,8 +214,12 @@ public partial class MainWindow
                 _overlayWin?.UpdateConfigAndRender(cfg, _snap, _lastFpsSnap);
                 _overlayWin?.EnsureTopmostNow();
             }
-            if (_overlayPreviewHost != null)
-                _overlayPreviewHost.Child = OverlayOsdWindow.BuildOsdVisual(cfg, _snap, _lastFpsSnap, _overlayDragMode);
+            if (_overlayPreviewHost != null && _overlayPreviewRetained != null)
+            {
+                var prevRoot = _overlayPreviewRetained.Update(cfg, _snap, _lastFpsSnap, _overlayDragMode);
+                if (!ReferenceEquals(_overlayPreviewHost.Child, prevRoot))
+                    _overlayPreviewHost.Child = prevRoot;
+            }
         }
 
         // Monitor Target Selector (real detected monitors + real Hz!)
@@ -326,11 +341,12 @@ public partial class MainWindow
         prevSp.Children.Add(new TextBlock { Text = "Prévia ao Vivo do Overlay (OSD)", Foreground = _pal.TextPrimary, FontSize = 14, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 6) });
         prevSp.Children.Add(new TextBlock { Text = "Atualiza na hora conforme você marca ou desmarca itens na tabela abaixo.", Foreground = _pal.TextMuted, FontSize = 11, Margin = new Thickness(0, 0, 0, 8), TextWrapping = TextWrapping.Wrap });
 
+        _overlayPreviewRetained = new OverlayOsdWindow.RetainedOsdVisual();
         _overlayPreviewHost = new Border
         {
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
-            Child = OverlayOsdWindow.BuildOsdVisual(cfg, _snap, _lastFpsSnap, _overlayDragMode)
+            Child = _overlayPreviewRetained.Update(cfg, _snap, _lastFpsSnap, _overlayDragMode)
         };
         var stage = new Border
         {

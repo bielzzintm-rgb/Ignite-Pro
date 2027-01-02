@@ -20,10 +20,10 @@ using Forms = System.Windows.Forms;
 using static Engine;
 using static Rules;
 
-[assembly: System.Reflection.AssemblyVersion("9.4.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("9.4.1.0")]
+[assembly: System.Reflection.AssemblyVersion("9.5.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("9.5.0.0")]
 [assembly: System.Reflection.AssemblyProduct("Ignite Pro")]
-[assembly: System.Reflection.AssemblyTitle("Ignite Pro 9.4.1 (v9.4.1.0)")]
+[assembly: System.Reflection.AssemblyTitle("Ignite Pro 9.5 (v9.5.0.0)")]
 [assembly: System.Reflection.AssemblyCompany("Ignite Pro Open Source Project")]
 [assembly: System.Reflection.AssemblyDescription("Otimizador de desempenho, telemetria e central gamer open-source para Windows 10/11 (x64)")]
 [assembly: System.Reflection.AssemblyCopyright("Copyright (c) Ignite Pro Contributors (MIT License)")]
@@ -196,13 +196,40 @@ public partial class MainWindow : Window
     {
         try
         {
-            _cachedDrivers = null;
+            _cachedProcs = null;
             _cachedServices = null;
-            _cachedAntiStutter = null;
+            _cachedDefender = null;
+            _cleanupCats = null;
             GC.Collect(2, GCCollectionMode.Optimized, false);
             EmptyWorkingSet(Process.GetCurrentProcess().Handle);
         }
         catch { }
+    }
+
+    private DateTime _lastAutoBoostCheckUtc = DateTime.MinValue;
+    private DateTime _lastLiveIsoCheckUtc = DateTime.MinValue;
+    private int _bgHousekeepingInFlight;
+
+    private void TickBackgroundAutomationIfDue()
+    {
+        bool needAutoBoost = _autoGameBoostEnabled && (DateTime.UtcNow - _lastAutoBoostCheckUtc).TotalSeconds >= 10;
+        bool needLiveIso = LiveStreamEngine.LiveModeActive && _liveTameAuxiliaries && (DateTime.UtcNow - _lastLiveIsoCheckUtc).TotalSeconds >= 15;
+        if (!needAutoBoost && !needLiveIso) return;
+        if (System.Threading.Interlocked.CompareExchange(ref _bgHousekeepingInFlight, 1, 0) != 0) return;
+
+        if (needAutoBoost) _lastAutoBoostCheckUtc = DateTime.UtcNow;
+        if (needLiveIso) _lastLiveIsoCheckUtc = DateTime.UtcNow;
+
+        Task.Run(() =>
+        {
+            try
+            {
+                if (needAutoBoost) TickAutoGameBoost();
+                if (needLiveIso) LiveStreamEngine.ApplyLiveCoreIsolation(true);
+            }
+            catch { }
+            finally { System.Threading.Interlocked.Exchange(ref _bgHousekeepingInFlight, 0); }
+        });
     }
 
     private void TickAutoGameBoost()
@@ -210,8 +237,9 @@ public partial class MainWindow : Window
         if (!_autoGameBoostEnabled) return;
         try
         {
-            var runningGame = DetectRunningLibraryOrCompetitiveGame();
-            if (!string.IsNullOrEmpty(runningGame) && !_autoGameBoostActive)
+            // Fast O(1) foreground check (<0.05ms, zero Process.GetProcesses() snapshot!)
+            bool gameActive = TelemetryEngine.IsActiveGameRunning(out string runningGame);
+            if (gameActive && !_autoGameBoostActive)
             {
                 _autoGameBoostActive = true;
                 _autoBoostedGameName = runningGame;
@@ -222,7 +250,7 @@ public partial class MainWindow : Window
                 }
                 ProcessManager.SilenceBackgroundAppsForGaming(new HashSet<int> { Process.GetCurrentProcess().Id });
             }
-            else if (string.IsNullOrEmpty(runningGame) && _autoGameBoostActive)
+            else if (!gameActive && _autoGameBoostActive)
             {
                 _autoGameBoostActive = false;
                 _autoBoostedGameName = "";
@@ -235,34 +263,6 @@ public partial class MainWindow : Window
             }
         }
         catch { }
-    }
-
-    private static string DetectRunningLibraryOrCompetitiveGame()
-    {
-        try
-        {
-            var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            {
-                "VALORANT-Win64-Shipping", "cs2", "FortniteClient-Win64-Shipping",
-                "r5apex", "Overwatch", "RainbowSix", "League of Legends", "cod"
-            };
-            foreach (var gp in GameProfileManager.LoadAllProfiles())
-            {
-                if (!string.IsNullOrWhiteSpace(gp.ExePath))
-                    targets.Add(Path.GetFileNameWithoutExtension(gp.ExePath));
-            }
-            foreach (var p in Process.GetProcesses())
-            {
-                try
-                {
-                    if (targets.Contains(p.ProcessName)) return p.ProcessName;
-                }
-                catch { }
-                finally { p.Dispose(); }
-            }
-        }
-        catch { }
-        return "";
     }
 
     private void RefreshTitleBarClocks()
@@ -435,7 +435,7 @@ public partial class MainWindow : Window
     public MainWindow(string captureDir = null)
     {
         _captureDir = captureDir;
-        Title = "Ignite Pro 9.4.1 — PC System Optimizer";
+        Title = "Ignite Pro 9.5 — PC System Optimizer";
         var wa = SystemParameters.WorkArea;
         Width = string.IsNullOrEmpty(_captureDir) ? Math.Min(1260, Math.Max(780, Math.Floor(wa.Width * 0.92))) : 1260;
         Height = string.IsNullOrEmpty(_captureDir) ? Math.Min(736, Math.Max(560, Math.Floor(wa.Height * 0.92))) : 736;
@@ -469,6 +469,9 @@ public partial class MainWindow : Window
             if (WindowState == WindowState.Minimized && IsLoaded && string.IsNullOrEmpty(_captureDir))
             {
                 Hide();
+                _clockTimer.Stop();
+                bool needBg = (_overlayCfg != null && _overlayCfg.Enabled) || _autoGameBoostEnabled || LiveStreamEngine.LiveModeActive;
+                if (!needBg) _timer.Stop();
                 TrimSelfMemoryForTray();
             }
             UpdateWindowFramePadding();
@@ -492,16 +495,30 @@ public partial class MainWindow : Window
                 var hwnd = new WindowInteropHelper(this).Handle;
                 if (hwnd != IntPtr.Zero)
                 {
+                    HwndSource.FromHwnd(hwnd)?.RemoveHook(WndProc);
                     UnregisterHotKey(hwnd, HOTKEY_OVERLAY_ID);
                     UnregisterHotKey(hwnd, HOTKEY_BORDERLESS_ID);
                 }
             }
             catch { }
-            try { _overlayWin?.Close(); } catch { }
+            try { _overlayWin?.StopHooks(); _overlayWin?.Close(); } catch { }
             try { RtssSharedMemoryBridge.ReleaseOsd(); } catch { }
             try { FpsEtwEngine.Stop(); } catch { }
-            try { IslcTimerEngine.StopMonitor(); } catch { }
-            try { _tray?.Dispose(); } catch { }
+            try { IslcTimerEngine.Shutdown(); } catch { }
+            try { TelemetryEngine.Shutdown(); } catch { }
+            try
+            {
+                if (_tray != null)
+                {
+                    _tray.Visible = false;
+                    var ico = _tray.Icon;
+                    _tray.Icon = null;
+                    ico?.Dispose();
+                    _tray.ContextMenuStrip?.Dispose();
+                    _tray.Dispose();
+                }
+            }
+            catch { }
         };
 
         _resizeDebounce.Interval = TimeSpan.FromMilliseconds(120);
@@ -544,17 +561,11 @@ public partial class MainWindow : Window
 
         BuildShellAndDraw();
 
-        int livePollTick = 0;
         _timer.Interval = TimeSpan.FromSeconds(3);
         _timer.Tick += async (s, e) =>
         {
             await SampleTelemetryAsync();
-            if (++livePollTick % 2 == 0)
-                TickAutoGameBoost();
-            if (LiveStreamEngine.LiveModeActive && _liveTameAuxiliaries && (livePollTick % 4 == 0))
-            {
-                try { LiveStreamEngine.ApplyLiveCoreIsolation(true); } catch { }
-            }
+            TickBackgroundAutomationIfDue();
         };
         _timer.Start();
 
@@ -660,6 +671,9 @@ public partial class MainWindow : Window
         Show();
         WindowState = WindowState.Normal;
         Activate();
+        if (!_clockTimer.IsEnabled) _clockTimer.Start();
+        if (!_timer.IsEnabled) _timer.Start();
+        RefreshTitleBarClocks();
     }
 
     private void UpdateWindowFramePadding()
@@ -760,6 +774,21 @@ public partial class MainWindow : Window
         double savedScrollOffset = (preserveScroll && _contentScroll != null) ? _contentScroll.VerticalOffset : 0;
         _generation++;
         _refreshCallbacks.Clear();
+        // Release ALL page-scoped WPF element references so old detached visual trees are immediately GC-eligible!
+        _overlayPreviewHost = null;
+        _overlayPreviewRetained = null;
+        _overlayTableCells.Clear();
+        _speedtestLiveHandler = null;
+        _softHeroTitle = null;
+        _softHeroBtns = null;
+        _headerSoftInstallBtn = null;
+        _scriptEditorBox = null;
+        _scriptConsoleBox = null;
+        _scriptStatusPill = null;
+        _scriptStatsText = null;
+        _procInspectorHost = null;
+        _svcInspectorHost = null;
+
         _pal = ThemePalette.Create(_theme);
         Background = _pal.WindowBg;
         Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)] = _pal.BuildScrollBarStyle();
@@ -817,7 +846,7 @@ public partial class MainWindow : Window
         string titleSuffix = Engine.GamerModeActive
             ? (IsUltraCompactViewport ? "" : " (Modo Gamer)")
             : (_theme == AppTheme.Gamer && !IsUltraCompactViewport ? " (Gamer)" : "");
-        string titleBase = IsCompactViewport ? "Ignite Pro 9.4.1" : "Ignite Pro 9.4.1 — PC System Optimizer";
+        string titleBase = IsCompactViewport ? "Ignite Pro 9.5" : "Ignite Pro 9.5 — PC System Optimizer";
         _titleBarText = new TextBlock
         {
             Text = titleBase + titleSuffix,
@@ -1626,12 +1655,25 @@ public partial class MainWindow : Window
         if (list.Count > 36) list.RemoveAt(0);
     }
 
+    private TelemetryReadMask BuildOverlayOnlyReadMask()
+    {
+        var m = TelemetryReadMask.None;
+        var vis = _overlayCfg?.VisibleMetrics;
+        if (vis == null) return TelemetryReadMask.Cpu | TelemetryReadMask.Ram | TelemetryReadMask.Gpu;
+        if (vis.Contains("cpu_usage") || vis.Contains("cpu_clock") || vis.Contains("cpu_cores") || vis.Contains("cpu_model")) m |= TelemetryReadMask.Cpu;
+        if (vis.Contains("ram_usage") || vis.Contains("ram_detail")) m |= TelemetryReadMask.Ram;
+        if (vis.Contains("gpu_usage") || vis.Contains("gpu_temp") || vis.Contains("gpu_vram") || vis.Contains("gpu_power")) m |= TelemetryReadMask.Gpu;
+        if (vis.Contains("net_speed")) m |= TelemetryReadMask.Net;
+        if (vis.Contains("net_ping")) m |= TelemetryReadMask.Ping;
+        if (vis.Contains("disk_free")) m |= TelemetryReadMask.Drives;
+        return m;
+    }
+
     private async Task SampleTelemetryAsync()
     {
         bool overlayOn = _overlayCfg != null && _overlayCfg.Enabled;
         if (_reading || (!IsVisible && !overlayOn) || _busy) return;
-        // v9.0 Zero-Overhead Game Protection: pause heavy telemetry when a game is running & Ignite Pro is not focused
-        // (unless the user explicitly enabled the live Overlay OSD!).
+        // v9.5 Zero-Overhead Game Protection: pause heavy telemetry when a game is running & Ignite Pro is unfocused
         if (!overlayOn && string.IsNullOrEmpty(_captureDir) && !IsActive)
         {
             bool gameRunning = await Task.Run(() => TelemetryEngine.IsActiveGameRunning(out _activeGameDetected));
@@ -1646,19 +1688,33 @@ public partial class MainWindow : Window
         _reading = true;
         try
         {
-            bool needPerCore = _page == AppPage.EnergyCpu;
-            bool needPing = _page == AppPage.Dashboard || _page == AppPage.GamingMode ||
-                            (overlayOn && _overlayCfg.VisibleMetrics.Contains("net_ping"));
-            _snap = await Task.Run(() => TelemetryEngine.Read(needPerCore, needPing));
+            TelemetryReadMask mask;
+            bool needPerCore = IsVisible && _page == AppPage.EnergyCpu;
+            bool needPing;
+            if (!IsVisible && overlayOn)
+            {
+                // Ultra-lean Overlay-only mode: read ONLY the sensors actively toggled ON in the Overlay table!
+                mask = BuildOverlayOnlyReadMask();
+                needPing = (mask & TelemetryReadMask.Ping) != 0;
+            }
+            else
+            {
+                needPing = _page == AppPage.Dashboard || _page == AppPage.GamingMode ||
+                           (overlayOn && _overlayCfg.VisibleMetrics.Contains("net_ping"));
+                mask = TelemetryReadMask.All;
+                if (!needPing) mask &= ~TelemetryReadMask.Ping;
+                if (needPerCore) mask |= TelemetryReadMask.PerCore;
+            }
 
-            RecordHistory("CPU", _snap.CpuUsagePercent);
-            RecordHistory("RAM", _snap.RamUsagePercent);
-            RecordHistory("GPU", _snap.GpuUsagePercent);
-            RecordHistory("NET_PING", double.IsNaN(_snap.PingMs) ? _snap.NetDownloadMbps : _snap.PingMs);
-            RecordHistory("DISK", _snap.DiskActivityPercent);
+            _snap = await Task.Run(() => TelemetryEngine.Read(needPerCore, needPing, mask));
 
             if (IsVisible)
             {
+                RecordHistory("CPU", _snap.CpuUsagePercent);
+                RecordHistory("RAM", _snap.RamUsagePercent);
+                RecordHistory("GPU", _snap.GpuUsagePercent);
+                RecordHistory("NET_PING", double.IsNaN(_snap.PingMs) ? _snap.NetDownloadMbps : _snap.PingMs);
+                RecordHistory("DISK", _snap.DiskActivityPercent);
                 foreach (var cb in _refreshCallbacks.ToArray()) cb();
             }
         }

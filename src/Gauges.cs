@@ -315,46 +315,74 @@ public static class Gauges
 
         var fillPoly = new Polygon { Fill = areaBrush };
         var line = new Polyline { Stroke = strokeBrush, StrokeThickness = 1.7, StrokeLineJoin = PenLineJoin.Round };
+        var idleLine = new Line { X1 = 0, Y1 = height - 4, Y2 = height - 4, Stroke = strokeBrush, StrokeThickness = 1.2, Opacity = 0.35 };
+        var linePts = new PointCollection(40);
+        var polyPts = new PointCollection(44);
+        fillPoly.Points = polyPts;
+        line.Points = linePts;
+
+        var hGridLines = new List<Line>(3);
+        var vGridLines = new List<Line>(5);
+        if (showGrid)
+        {
+            for (int r = 1; r <= 3; r++)
+            {
+                double y = height * r / 4.0;
+                var gl = new Line { X1 = 0, X2 = 196, Y1 = y, Y2 = y, Stroke = gridBrush, StrokeThickness = 0.8 };
+                hGridLines.Add(gl);
+                canvas.Children.Add(gl);
+            }
+            for (int c = 1; c <= 5; c++)
+            {
+                var gl = new Line { X1 = 196 * c / 6.0, X2 = 196 * c / 6.0, Y1 = 0, Y2 = height, Stroke = gridBrush, StrokeThickness = 0.8 };
+                vGridLines.Add(gl);
+                canvas.Children.Add(gl);
+            }
+        }
+        canvas.Children.Add(idleLine);
+        canvas.Children.Add(fillPoly);
+        canvas.Children.Add(line);
 
         IList<double> lastSamples = null;
         double lastMax = 100;
+        double lastWidth = -1;
 
         Action<IList<double>, double> upd = (samples, maxVal) =>
         {
             lastSamples = samples;
             lastMax = maxVal;
-            canvas.Children.Clear();
             double w = grid.ActualWidth > 10 ? grid.ActualWidth : 196;
             double h = height;
 
-            if (showGrid)
+            if (Math.Abs(w - lastWidth) > 0.5)
             {
-                for (int r = 1; r <= 3; r++)
-                {
-                    double y = h * r / 4.0;
-                    canvas.Children.Add(new Line { X1 = 0, X2 = w, Y1 = y, Y2 = y, Stroke = gridBrush, StrokeThickness = 0.8 });
-                }
-                for (int c = 1; c <= 5; c++)
-                {
-                    double x = w * c / 6.0;
-                    canvas.Children.Add(new Line { X1 = x, X2 = x, Y1 = 0, Y2 = h, Stroke = gridBrush, StrokeThickness = 0.8 });
-                }
+                lastWidth = w;
+                for (int r = 0; r < hGridLines.Count; r++) hGridLines[r].X2 = w;
+                for (int c = 0; c < vGridLines.Count; c++) { double x = w * (c + 1) / 6.0; vGridLines[c].X1 = x; vGridLines[c].X2 = x; }
+                idleLine.X2 = w;
             }
 
             if (samples == null || samples.Count < 2)
             {
-                canvas.Children.Add(new Line { X1 = 0, X2 = w, Y1 = h - 4, Y2 = h - 4, Stroke = strokeBrush, StrokeThickness = 1.2, Opacity = 0.35 });
+                idleLine.Visibility = Visibility.Visible;
+                fillPoly.Visibility = Visibility.Collapsed;
+                line.Visibility = Visibility.Collapsed;
                 return;
             }
 
+            idleLine.Visibility = Visibility.Collapsed;
+            fillPoly.Visibility = Visibility.Visible;
+            line.Visibility = Visibility.Visible;
+
             double cap = Math.Max(1.0, maxVal);
-            var linePts = new PointCollection();
-            var polyPts = new PointCollection();
+            linePts.Clear();
+            polyPts.Clear();
             int n = samples.Count;
+            double denom = Math.Max(1, n - 1);
 
             for (int i = 0; i < n; i++)
             {
-                double x = w * i / Math.Max(1, n - 1);
+                double x = w * i / denom;
                 double v = double.IsNaN(samples[i]) ? 0 : Math.Max(0, Math.Min(cap, samples[i]));
                 double y = (h - 3) - (h - 7) * (v / cap);
                 linePts.Add(new Point(x, y));
@@ -362,11 +390,6 @@ public static class Gauges
                 polyPts.Add(new Point(x, y));
                 if (i == n - 1) polyPts.Add(new Point(x, h));
             }
-
-            fillPoly.Points = polyPts;
-            line.Points = linePts;
-            canvas.Children.Add(fillPoly);
-            canvas.Children.Add(line);
         };
 
         grid.SizeChanged += (s, e) => { if (lastSamples != null) upd(lastSamples, lastMax); };

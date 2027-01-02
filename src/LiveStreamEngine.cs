@@ -202,10 +202,12 @@ public static class LiveStreamEngine
 
         try
         {
+            var alivePids = new HashSet<int>();
             foreach (var p in Process.GetProcesses())
             {
                 try
                 {
+                    alivePids.Add(p.Id);
                     string name = p.ProcessName;
                     if (IsProcessProtectedFromLiveTweaks(name)) continue;
                     if (!HeavyAuxiliaryStreamProcesses.Contains(name)) continue;
@@ -254,6 +256,13 @@ public static class LiveStreamEngine
                 }
                 catch { }
                 finally { p.Dispose(); }
+            }
+
+            // Prune exited processes from _tamed to prevent unbounded growth & PID reuse collisions
+            lock (_lock)
+            {
+                var dead = _tamed.Keys.Where(id => !alivePids.Contains(id)).ToList();
+                foreach (var id in dead) _tamed.Remove(id);
             }
         }
         catch { }

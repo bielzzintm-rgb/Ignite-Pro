@@ -84,15 +84,44 @@ public static class GameProfileManager
     public static string ProfilesDir => Path.Combine(GamingRoot, "profiles");
     public static string CategoriesFile => Path.Combine(GamingRoot, "categories.dat");
 
+    private static readonly object _cacheLock = new object();
+    private static bool _initialized;
+    private static List<GameProfile> _cachedProfiles;
+
+    public static void InvalidateCache()
+    {
+        lock (_cacheLock) { _cachedProfiles = null; }
+    }
+
     public static void EnsureInitialized()
     {
+        lock (_cacheLock)
+        {
+            if (_initialized) return;
+            _initialized = true;
+        }
         Directory.CreateDirectory(ProfilesDir);
         if (!File.Exists(CategoriesFile))
         {
             File.WriteAllLines(CategoriesFile, DefaultCategories, Encoding.UTF8);
         }
-        // Migrate legacy games.dat into individual profile files automatically!
+        // Migrate legacy games.dat into individual profile files ONCE safely (no infinite recursion!)
         MigrateLegacyGames();
+    }
+
+    private static List<GameProfile> LoadAllProfilesCore()
+    {
+        var list = new List<GameProfile>();
+        try
+        {
+            foreach (var file in Directory.GetFiles(ProfilesDir, "*.cfg"))
+            {
+                var p = GameProfile.Decode(File.ReadAllText(file, Encoding.UTF8));
+                if (p != null) list.Add(p);
+            }
+        }
+        catch { }
+        return list.OrderByDescending(p => p.LaunchCount).ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     private static void MigrateLegacyGames()
@@ -101,7 +130,7 @@ public static class GameProfileManager
         if (!File.Exists(legacy)) return;
         try
         {
-            var existing = LoadAllProfiles();
+            var existing = LoadAllProfilesCore();
             foreach (var path in File.ReadAllLines(legacy))
             {
                 if (!path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || !File.Exists(path)) continue;
@@ -114,6 +143,9 @@ public static class GameProfileManager
                 };
                 SaveProfile(gp);
             }
+            string migrated = legacy + ".migrated";
+            if (File.Exists(migrated)) File.Delete(migrated);
+            File.Move(legacy, migrated);
         }
         catch { }
     }
@@ -148,20 +180,17 @@ public static class GameProfileManager
         return true;
     }
 
-    public static List<GameProfile> LoadAllProfiles()
+    public static List<GameProfile> LoadAllProfiles(bool forceDisk = false)
     {
         EnsureInitialized();
-        var list = new List<GameProfile>();
-        try
+        lock (_cacheLock)
         {
-            foreach (var file in Directory.GetFiles(ProfilesDir, "*.cfg"))
-            {
-                var p = GameProfile.Decode(File.ReadAllText(file, Encoding.UTF8));
-                if (p != null) list.Add(p);
-            }
+            if (!forceDisk && _cachedProfiles != null)
+                return _cachedProfiles.ToList();
         }
-        catch { }
-        return list.OrderByDescending(p => p.LaunchCount).ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        var loaded = LoadAllProfilesCore();
+        lock (_cacheLock) { _cachedProfiles = loaded; }
+        return loaded.ToList();
     }
 
     public static string ProfileFilePath(GameProfile p)
@@ -186,6 +215,7 @@ public static class GameProfileManager
             try { File.Delete(f); } catch { }
         }
         File.WriteAllText(ProfileFilePath(profile), profile.Encode(), Encoding.UTF8);
+        InvalidateCache();
     }
 
     public static void DeleteProfile(GameProfile profile)
@@ -195,6 +225,7 @@ public static class GameProfileManager
         {
             try { File.Delete(f); } catch { }
         }
+        InvalidateCache();
     }
 
     // Read-only auto-scanner for common Steam / Epic / Riot game directories across local drives

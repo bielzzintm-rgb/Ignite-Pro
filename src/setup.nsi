@@ -4,23 +4,23 @@
 !include "WinVer.nsh"
 !include "Sections.nsh"
 
-Name "Ignite Pro 9.4.1"
-Caption "Ignite Pro 9.4.1 - Assistente de Instalação"
-UninstallCaption "Ignite Pro 9.4.1 - Assistente de Desinstalação"
-OutFile "IgnitePro-9.4.1-Setup-x64.exe"
+Name "Ignite Pro 9.5"
+Caption "Ignite Pro 9.5 - Assistente de Instalação"
+UninstallCaption "Ignite Pro 9.5 - Assistente de Desinstalação"
+OutFile "IgnitePro-9.5-Setup-x64.exe"
 InstallDir "$PROGRAMFILES64\Ignite Pro 7"
 InstallDirRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\IgnitePro7" "InstallLocation"
 RequestExecutionLevel admin
 SetCompressor zlib
-BrandingText "Ignite Pro 9.4.1 (Windows 64 bits)"
+BrandingText "Ignite Pro 9.5 (Windows 64 bits)"
 
 ; Metadados de versão no executável do instalador
-VIProductVersion "9.4.1.0"
-VIAddVersionKey "ProductName" "Ignite Pro 9.4.1"
+VIProductVersion "9.5.0.0"
+VIAddVersionKey "ProductName" "Ignite Pro 9.5"
 VIAddVersionKey "CompanyName" "Ignite Pro"
-VIAddVersionKey "FileDescription" "Instalador Oficial do Ignite Pro 9.4.1 (64 bits)"
-VIAddVersionKey "FileVersion" "9.4.1.0"
-VIAddVersionKey "ProductVersion" "9.4.1.0"
+VIAddVersionKey "FileDescription" "Instalador Oficial do Ignite Pro 9.5 (64 bits)"
+VIAddVersionKey "FileVersion" "9.5.0.0"
+VIAddVersionKey "ProductVersion" "9.5.0.0"
 VIAddVersionKey "LegalCopyright" "Ignite Pro"
 
 ; Identidade visual alinhada ao Ignite Pro (Instalação e Desinstalação)

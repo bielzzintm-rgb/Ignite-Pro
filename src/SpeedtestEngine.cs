@@ -339,6 +339,7 @@ public static class SpeedtestEngine
                                 continue;
                             }
                             using (var stream = await resp.Content.ReadAsStreamAsync())
+                            using (phaseCts.Token.Register(() => { try { resp.Dispose(); } catch { } }))
                             {
                                 int r;
                                 while (!phaseCts.IsCancellationRequested && (r = await stream.ReadAsync(buf, 0, buf.Length, phaseCts.Token)) > 0)
@@ -404,11 +405,12 @@ public static class SpeedtestEngine
                 progress?.Report(Clone(state));
             }
 
+            long endElapsedMs = sw.ElapsedMilliseconds;
             try { await Task.WhenAll(workers.Concat(new[] { pingTask })); } catch { }
-            double finalSec = Math.Max(0.3, (sw.ElapsedMilliseconds - warmupMs) / 1000.0);
+            double finalSec = Math.Max(0.3, (endElapsedMs - warmupMs) / 1000.0);
             double finalMbps = Interlocked.Read(ref measuredBytes) > 0
                 ? (Interlocked.Read(ref measuredBytes) * 8.0 / 1_000_000.0) / finalSec
-                : (Interlocked.Read(ref totalBytes) * 8.0 / 1_000_000.0) / Math.Max(0.3, sw.Elapsed.TotalSeconds);
+                : (Interlocked.Read(ref totalBytes) * 8.0 / 1_000_000.0) / Math.Max(0.3, endElapsedMs / 1000.0);
             double lp = loadedPings.Count > 0 ? loadedPings.Average() : double.NaN;
             return (finalMbps, lp, curve);
         }
@@ -507,11 +509,12 @@ public static class SpeedtestEngine
                 progress?.Report(Clone(state));
             }
 
+            long endElapsedMs = sw.ElapsedMilliseconds;
             try { await Task.WhenAll(workers.Concat(new[] { pingTask })); } catch { }
-            double finalSec = Math.Max(0.3, (sw.ElapsedMilliseconds - warmupMs) / 1000.0);
+            double finalSec = Math.Max(0.3, (endElapsedMs - warmupMs) / 1000.0);
             double finalMbps = Interlocked.Read(ref measuredBytes) > 0
                 ? (Interlocked.Read(ref measuredBytes) * 8.0 / 1_000_000.0) / finalSec
-                : (Interlocked.Read(ref totalBytes) * 8.0 / 1_000_000.0) / Math.Max(0.3, sw.Elapsed.TotalSeconds);
+                : (Interlocked.Read(ref totalBytes) * 8.0 / 1_000_000.0) / Math.Max(0.3, endElapsedMs / 1000.0);
             double lp = loadedPings.Count > 0 ? loadedPings.Average() : double.NaN;
             return (finalMbps, lp, curve);
         }

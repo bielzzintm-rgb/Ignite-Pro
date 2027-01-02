@@ -319,22 +319,24 @@ public static class CpuOverboostEngine
             else return false;
 
             var active = PowerEngine.GetActiveSchemeGuid();
-            PowerEngine.WriteAcValue(active, Rules.SubProcessorGuid, PerfEppGuid, (uint)target.PerfEpp);
-            PowerEngine.WriteAcValue(active, Rules.SubProcessorGuid, Rules.PerfBoostModeGuid, (uint)target.PerfBoostMode);
-            PowerEngine.WriteAcValue(active, Rules.SubProcessorGuid, PerfBoostPolGuid, (uint)target.PerfBoostPol);
-            PowerEngine.WriteAcValue(active, Rules.SubProcessorGuid, PerfIncThresholdGuid, (uint)target.PerfIncThreshold);
-            PowerEngine.WriteAcValue(active, Rules.SubProcessorGuid, PerfDecThresholdGuid, (uint)target.PerfDecThreshold);
-            PowerEngine.WriteAcValue(active, Rules.SubProcessorGuid, PerfIncPolGuid, target.PerfIncThreshold <= 15 ? 2u : 1u); // 2 = Rocket (instant jump!)
-            PowerEngine.WriteAcValue(active, Rules.SubProcessorGuid, PerfDecPolGuid, 1u); // Linear gentle ramp-down
-            PowerEngine.WriteAcValue(active, Rules.SubProcessorGuid, PerfCheckGuid, (uint)target.PerfCheckMs);
-            PowerEngine.WriteAcValue(active, Rules.SubProcessorGuid, LatencyHintPerfGuid, (uint)target.LatencyHintPerf);
-            PowerEngine.WriteAcValue(active, Rules.SubProcessorGuid, PerfAutonomousGuid, (uint)target.PerfAutonomous);
-            PowerEngine.WriteAcValue(active, Rules.SubProcessorGuid, Rules.CpMinCoresGuid, (uint)target.CpMinCores);
-            PowerEngine.WriteAcValue(active, Rules.SubProcessorGuid, Rules.CpMinCores1Guid, (uint)target.CpMinCores);
-            PowerEngine.WriteAcValue(active, Rules.SubProcessorGuid, IdleDisableGuid, (uint)target.IdleDisable);
-            PowerEngine.WriteAcValue(active, Rules.SubProcessorGuid, Rules.ProcFreqMaxGuid, 0u); // No artificial MHz cap
-            PowerEngine.WriteAcValue(active, Rules.SubProcessorGuid, Rules.ProcThrottleMinGuid, target.IdleDisable == 1 ? 100u : 5u);
-            PowerEngine.WriteAcValue(active, Rules.SubProcessorGuid, Rules.ProcThrottleMaxGuid, 100u);
+            // Batch all 16 AC writes with WriteAcRaw and commit once with ActivateScheme (1 kernel power broadcast instead of 16!)
+            PowerEngine.WriteAcRaw(active, Rules.SubProcessorGuid, PerfEppGuid, (uint)target.PerfEpp);
+            PowerEngine.WriteAcRaw(active, Rules.SubProcessorGuid, Rules.PerfBoostModeGuid, (uint)target.PerfBoostMode);
+            PowerEngine.WriteAcRaw(active, Rules.SubProcessorGuid, PerfBoostPolGuid, (uint)target.PerfBoostPol);
+            PowerEngine.WriteAcRaw(active, Rules.SubProcessorGuid, PerfIncThresholdGuid, (uint)target.PerfIncThreshold);
+            PowerEngine.WriteAcRaw(active, Rules.SubProcessorGuid, PerfDecThresholdGuid, (uint)target.PerfDecThreshold);
+            PowerEngine.WriteAcRaw(active, Rules.SubProcessorGuid, PerfIncPolGuid, target.PerfIncThreshold <= 15 ? 2u : 1u);
+            PowerEngine.WriteAcRaw(active, Rules.SubProcessorGuid, PerfDecPolGuid, 1u);
+            PowerEngine.WriteAcRaw(active, Rules.SubProcessorGuid, PerfCheckGuid, (uint)target.PerfCheckMs);
+            PowerEngine.WriteAcRaw(active, Rules.SubProcessorGuid, LatencyHintPerfGuid, (uint)target.LatencyHintPerf);
+            PowerEngine.WriteAcRaw(active, Rules.SubProcessorGuid, PerfAutonomousGuid, (uint)target.PerfAutonomous);
+            PowerEngine.WriteAcRaw(active, Rules.SubProcessorGuid, Rules.CpMinCoresGuid, (uint)target.CpMinCores);
+            PowerEngine.WriteAcRaw(active, Rules.SubProcessorGuid, Rules.CpMinCores1Guid, (uint)target.CpMinCores);
+            PowerEngine.WriteAcRaw(active, Rules.SubProcessorGuid, IdleDisableGuid, (uint)target.IdleDisable);
+            PowerEngine.WriteAcRaw(active, Rules.SubProcessorGuid, Rules.ProcFreqMaxGuid, 0u);
+            PowerEngine.WriteAcRaw(active, Rules.SubProcessorGuid, Rules.ProcThrottleMinGuid, target.IdleDisable == 1 ? 100u : 5u);
+            PowerEngine.WriteAcRaw(active, Rules.SubProcessorGuid, Rules.ProcThrottleMaxGuid, 100u);
+            PowerEngine.ActivateScheme(active);
             return true;
         }
         catch { return false; }

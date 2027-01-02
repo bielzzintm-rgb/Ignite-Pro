@@ -10,7 +10,8 @@ public class PowerSnapshot
     public bool IsOnAcPower { get; set; } = true;
     public int BatteryPercent { get; set; } = -1; // -1 = desktop / no battery
     public bool HasBattery { get; set; }
-    public bool IsIgnitePlanActive => ActiveScheme == new Guid(Rules.Plan);
+    public static readonly Guid IgnitePlanGuid = new Guid(Rules.Plan);
+    public bool IsIgnitePlanActive => ActiveScheme == IgnitePlanGuid;
     public int? CpMinCoresAc { get; set; }
     public int? CpMinCoresDc { get; set; }
     public int? PerfBoostModeAc { get; set; }
@@ -162,14 +163,25 @@ public static class PowerEngine
 
     public static bool WriteAcRaw(Guid scheme, Guid subgroup, Guid setting, uint value)
     {
-        return PowerWriteACValueIndex(IntPtr.Zero, ref scheme, ref subgroup, ref setting, value) == 0;
+        bool ok = PowerWriteACValueIndex(IntPtr.Zero, ref scheme, ref subgroup, ref setting, value) == 0;
+        if (ok) InvalidateCache();
+        return ok;
     }
 
     public static bool WriteAcValue(Guid scheme, Guid subgroup, Guid setting, uint value)
     {
         uint rc = PowerWriteACValueIndex(IntPtr.Zero, ref scheme, ref subgroup, ref setting, value);
         if (rc != 0) return false;
-        return PowerSetActiveScheme(IntPtr.Zero, ref scheme) == 0;
+        bool ok = PowerSetActiveScheme(IntPtr.Zero, ref scheme) == 0;
+        InvalidateCache();
+        return ok;
+    }
+
+    public static bool ActivateScheme(Guid scheme)
+    {
+        bool ok = PowerSetActiveScheme(IntPtr.Zero, ref scheme) == 0;
+        InvalidateCache();
+        return ok;
     }
 
     public static (Guid subgroup, Guid setting) ResolvePowerKey(string key)
@@ -189,8 +201,30 @@ public static class PowerEngine
         }
     }
 
-    public static PowerSnapshot ReadSnapshot()
+    private static readonly object _cacheLock = new object();
+    private static PowerSnapshot _cachedSnap;
+    private static DateTime _cachedSnapUtc = DateTime.MinValue;
+    private static bool _powerEventHooked;
+
+    public static void InvalidateCache()
     {
+        lock (_cacheLock) { _cachedSnapUtc = DateTime.MinValue; }
+    }
+
+    public static PowerSnapshot ReadSnapshot(bool forceRefresh = false)
+    {
+        if (!_powerEventHooked)
+        {
+            _powerEventHooked = true;
+            try { Microsoft.Win32.SystemEvents.PowerModeChanged += (s, e) => InvalidateCache(); } catch { }
+        }
+
+        lock (_cacheLock)
+        {
+            if (!forceRefresh && _cachedSnap != null && (DateTime.UtcNow - _cachedSnapUtc).TotalSeconds < 15)
+                return _cachedSnap;
+        }
+
         var snap = new PowerSnapshot();
         try
         {
@@ -219,6 +253,11 @@ public static class PowerEngine
         }
         catch { }
 
+        lock (_cacheLock)
+        {
+            _cachedSnap = snap;
+            _cachedSnapUtc = DateTime.UtcNow;
+        }
         return snap;
     }
 

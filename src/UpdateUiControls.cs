@@ -68,33 +68,11 @@ public partial class MainWindow
             Child = content
         };
 
-        // Smooth pulsing glow ONLY when an update is available!
+        // Crisp zero-GPU-animation highlight when an update is available (eliminates continuous 60fps DropShadowEffect GPU burn!)
         if (hasUpdate)
         {
-            var glow = new DropShadowEffect
-            {
-                Color = Color.FromRgb(0xFF, 0x2A, 0x54),
-                BlurRadius = 14,
-                ShadowDepth = 0,
-                Opacity = 0.85
-            };
-            box.Effect = glow;
-
-            var glowAnim = new DoubleAnimation(8, 18, TimeSpan.FromMilliseconds(1100))
-            {
-                AutoReverse = true,
-                RepeatBehavior = RepeatBehavior.Forever,
-                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
-            };
-            glow.BeginAnimation(DropShadowEffect.BlurRadiusProperty, glowAnim);
-
-            var opAnim = new DoubleAnimation(0.88, 1.0, TimeSpan.FromMilliseconds(1100))
-            {
-                AutoReverse = true,
-                RepeatBehavior = RepeatBehavior.Forever,
-                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
-            };
-            box.BeginAnimation(UIElement.OpacityProperty, opAnim);
+            box.BorderBrush = ThemePalette.B("#FDA4AF");
+            box.BorderThickness = new Thickness(1.4);
         }
         else
         {

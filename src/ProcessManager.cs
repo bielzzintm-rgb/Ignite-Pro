@@ -139,12 +139,18 @@ public static class ProcessManager
     private static readonly int CurrentSessionId = Process.GetCurrentProcess().SessionId;
     private static readonly int SelfPid = Process.GetCurrentProcess().Id;
 
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
     public static Task<List<ProcessItem>> CollectAsync(CancellationToken ct = default)
     {
-        return Task.Run(() => Collect(ct), ct);
+        return Task.Run(() => Collect(ct, includeWindowAndPublisher: true), ct);
     }
 
-    public static List<ProcessItem> Collect(CancellationToken ct = default)
+    public static List<ProcessItem> Collect(CancellationToken ct = default, bool includeWindowAndPublisher = true)
     {
         var list = new List<ProcessItem>();
         var nowUtc = DateTime.UtcNow;
@@ -152,32 +158,40 @@ public static class ProcessManager
         int logicalProcs = Math.Max(1, Environment.ProcessorCount);
 
         Process[] all = Process.GetProcesses();
-        foreach (var p in all)
+        try
         {
-            if (ct.IsCancellationRequested) break;
-            try
+            foreach (var p in all)
             {
-                var item = ReadProcessSafe(p, nowUtc, logicalProcs, seen);
-                if (item != null) list.Add(item);
-            }
-            catch { }
-            finally
-            {
-                try { p.Dispose(); } catch { }
+                if (ct.IsCancellationRequested) break;
+                try
+                {
+                    var item = ReadProcessSafe(p, nowUtc, logicalProcs, seen, includeWindowAndPublisher);
+                    if (item != null) list.Add(item);
+                }
+                catch { }
             }
         }
-
-        // Prune exited processes from delta cache to prevent unbounded memory growth (U44 / P0 #5)
-        lock (_lock)
+        finally
         {
-            var stale = _prev.Keys.Where(k => !seen.Contains(k)).ToList();
-            foreach (var k in stale) _prev.Remove(k);
+            foreach (var p in all) { try { p.Dispose(); } catch { } }
+        }
+
+        // Prune exited processes from delta & modified caches to prevent unbounded memory growth
+        if (!ct.IsCancellationRequested)
+        {
+            lock (_lock)
+            {
+                var stale = _prev.Keys.Where(k => !seen.Contains(k)).ToList();
+                foreach (var k in stale) _prev.Remove(k);
+                var staleMod = ModifiedProcesses.Keys.Where(k => !seen.Contains(k)).ToList();
+                foreach (var k in staleMod) ModifiedProcesses.Remove(k);
+            }
         }
 
         return list;
     }
 
-    private static ProcessItem ReadProcessSafe(Process p, DateTime nowUtc, int logicalProcs, HashSet<ProcessIdentity> seen)
+    private static ProcessItem ReadProcessSafe(Process p, DateTime nowUtc, int logicalProcs, HashSet<ProcessIdentity> seen, bool includeWindowAndPublisher)
     {
         int pid = p.Id;
         if (pid == 0 || pid == 4)
@@ -296,12 +310,15 @@ public static class ProcessManager
 
         string winTitle = "";
         bool hasWindow = false;
-        try
+        if (includeWindowAndPublisher)
         {
-            hasWindow = p.MainWindowHandle != IntPtr.Zero;
-            winTitle = p.MainWindowTitle ?? "";
+            try
+            {
+                hasWindow = p.MainWindowHandle != IntPtr.Zero;
+                winTitle = p.MainWindowTitle ?? "";
+            }
+            catch { }
         }
-        catch { }
 
         bool ecoActive;
         lock (_lock)
@@ -319,7 +336,7 @@ public static class ProcessManager
             Name = name,
             WindowTitle = winTitle,
             ExecutablePath = string.IsNullOrEmpty(exePath) ? "Acesso restrito" : exePath,
-            Publisher = ResolvePublisherCached(exePath),
+            Publisher = includeWindowAndPublisher ? ResolvePublisherCached(exePath) : "",
             CpuPercent = cpuPct,
             PrivateBytesMB = privMB,
             WorkingSetMB = wsMB,
@@ -516,13 +533,15 @@ public static class ProcessManager
     {
         int count = 0;
         var savedGames = BuildSavedGameProcessNames();
-        var items = Collect();
+        uint fgPid = 0;
+        try { IntPtr fg = GetForegroundWindow(); if (fg != IntPtr.Zero) GetWindowThreadProcessId(fg, out fgPid); } catch { }
+        var items = Collect(default, includeWindowAndPublisher: false);
         foreach (var item in items)
         {
             if (!item.CanControl) continue;
+            if (item.Pid == (int)fgPid) continue;
             if (excludePids != null && excludePids.Contains(item.Pid)) continue;
             if (savedGames.Contains(item.Name) || LiveStreamRules.IsProcessProtectedFromLiveTweaks(item.Name)) continue;
-            // Only throttle non-critical background apps with > 20 MB RAM or active CPU
             if (item.PrivateBytesMB < 20 && item.CpuPercent < 0.5) continue;
             var res = SetEcoQoSSafe(item.Identity, true);
             if (res.ok) count++;
@@ -542,16 +561,21 @@ public static class ProcessManager
         return restored;
     }
 
-    // Safe Working Set Trim for idle user apps (does NOT purge system standby cache or break pagefile!)
+    // Safe Working Set Trim for idle user apps (explicitly protects foreground window, saved games & anti-cheats!)
     public static (int trimmedCount, double reclaimedMB) TrimIdleUserWorkingSets(HashSet<int> excludePids = null)
     {
         int count = 0;
         double reclaimed = 0;
-        var items = Collect();
+        var savedGames = BuildSavedGameProcessNames();
+        uint fgPid = 0;
+        try { IntPtr fg = GetForegroundWindow(); if (fg != IntPtr.Zero) GetWindowThreadProcessId(fg, out fgPid); } catch { }
+        var items = Collect(default, includeWindowAndPublisher: false);
         foreach (var item in items)
         {
             if (!item.CanControl) continue;
+            if (item.Pid == (int)fgPid) continue;
             if (excludePids != null && excludePids.Contains(item.Pid)) continue;
+            if (savedGames.Contains(item.Name) || LiveStreamRules.IsProcessProtectedFromLiveTweaks(item.Name)) continue;
             if (item.WorkingSetMB < 40) continue;
 
             IntPtr h = OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION, false, item.Pid);
@@ -619,12 +643,16 @@ public static class ProcessManager
         string pub = "Não assinado";
         try
         {
-            var cert = X509Certificate.CreateFromSignedFile(path);
-            if (cert != null)
+            using (var cert = X509Certificate.CreateFromSignedFile(path))
             {
-                var x2 = new X509Certificate2(cert);
-                string cn = x2.GetNameInfo(X509NameType.SimpleName, false);
-                if (!string.IsNullOrEmpty(cn)) pub = cn;
+                if (cert != null)
+                {
+                    using (var x2 = new X509Certificate2(cert))
+                    {
+                        string cn = x2.GetNameInfo(X509NameType.SimpleName, false);
+                        if (!string.IsNullOrEmpty(cn)) pub = cn;
+                    }
+                }
             }
         }
         catch

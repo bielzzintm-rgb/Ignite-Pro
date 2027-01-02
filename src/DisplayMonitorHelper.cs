@@ -86,8 +86,30 @@ public static class DisplayMonitorHelper
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
 
-    public static List<DisplayMonitorInfo> GetAllMonitors()
+    private static readonly object _monLock = new object();
+    private static List<DisplayMonitorInfo> _cachedMonitors;
+    private static DateTime _cachedMonitorsUtc = DateTime.MinValue;
+    private static bool _displayEventHooked;
+
+    public static void InvalidateCache()
     {
+        lock (_monLock) { _cachedMonitorsUtc = DateTime.MinValue; }
+    }
+
+    public static List<DisplayMonitorInfo> GetAllMonitors(bool forceRefresh = false)
+    {
+        if (!_displayEventHooked)
+        {
+            _displayEventHooked = true;
+#if NETFRAMEWORK
+            try { Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (s, e) => InvalidateCache(); } catch { }
+#endif
+        }
+        lock (_monLock)
+        {
+            if (!forceRefresh && _cachedMonitors != null && (DateTime.UtcNow - _cachedMonitorsUtc).TotalSeconds < 60)
+                return _cachedMonitors;
+        }
         var list = new List<DisplayMonitorInfo>();
         try
         {
@@ -145,6 +167,11 @@ public static class DisplayMonitorHelper
                 RefreshHz = 60
             });
         }
+        lock (_monLock)
+        {
+            _cachedMonitors = list;
+            _cachedMonitorsUtc = DateTime.UtcNow;
+        }
         return list;
     }
 
@@ -168,6 +195,12 @@ public static class DisplayMonitorHelper
                     var mi = new MONITORINFOEX { cbSize = Marshal.SizeOf(typeof(MONITORINFOEX)) };
                     if (GetMonitorInfo(hMon, ref mi) && !string.IsNullOrEmpty(mi.szDevice))
                     {
+                        var all = GetAllMonitors();
+                        foreach (var m in all)
+                        {
+                            if (string.Equals(m.DeviceName, mi.szDevice, StringComparison.OrdinalIgnoreCase))
+                                return m;
+                        }
                         var dm = new DEVMODE { dmSize = (short)Marshal.SizeOf(typeof(DEVMODE)) };
                         int hz = 60;
                         if (EnumDisplaySettings(mi.szDevice, ENUM_CURRENT_SETTINGS, ref dm) && dm.dmDisplayFrequency > 1)

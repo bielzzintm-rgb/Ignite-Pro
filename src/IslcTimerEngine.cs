@@ -73,8 +73,7 @@ public static class IslcTimerEngine
     private static double _totalStandbyFreedMb;
     private static DateTime _lastPurgeUtc = DateTime.MinValue;
     private static IslcConfig _config;
-    private static PerformanceCounter _sbNormal;
-    private static PerformanceCounter _sbCore;
+    private static int _tickInFlight;
 
     private static string ConfigPath => Path.Combine(Engine.Root, "islc.cfg");
 
@@ -169,12 +168,8 @@ public static class IslcTimerEngine
                 totalMb = ms.ullTotalPhys / 1048576.0;
                 freeMb = ms.ullAvailPhys / 1048576.0;
             }
-            if (_sbNormal == null) { try { _sbNormal = new PerformanceCounter("Memory", "Standby Cache Normal Priority Bytes"); _sbNormal.NextValue(); } catch { } }
-            if (_sbCore == null) { try { _sbCore = new PerformanceCounter("Memory", "Standby Cache Core Bytes"); _sbCore.NextValue(); } catch { } }
-            double sb = 0;
-            if (_sbNormal != null) sb += _sbNormal.NextValue();
-            if (_sbCore != null) sb += _sbCore.NextValue();
-            standbyMb = sb / 1048576.0;
+            // Share TelemetryEngine's single Standby PDH counters (eliminates duplicate PerformanceCounters!)
+            standbyMb = TelemetryEngine.ReadStandbyMbLightweight();
         }
         catch { }
         return (totalMb, freeMb, standbyMb);
@@ -245,18 +240,26 @@ public static class IslcTimerEngine
         ReleaseTimerResolution();
     }
 
+    public static void Shutdown() => StopMonitor();
+
     private static void OnMonitorTick(object state)
     {
-        IslcConfig cfg;
-        lock (_lock)
-        {
-            if (!_monitorRunning) return;
-            cfg = _config;
-        }
-        if (cfg == null) return;
-
+        if (Interlocked.CompareExchange(ref _tickInFlight, 1, 0) != 0) return;
         try
         {
+            IslcConfig cfg;
+            lock (_lock)
+            {
+                if (!_monitorRunning) return;
+                cfg = _config;
+            }
+            if (cfg == null) return;
+
+            // Only purge Standby List automatically when elevated (SeProfileSingleProcessPrivilege).
+            // When running non-elevated (asInvoker), keep high-precision 0.50 ms timer active cleanly
+            // WITHOUT calling EmptyWorkingSet() on active games every 30s (prevents hard page-fault stutter!).
+            if (!Engine.IsCurrentProcessAdmin()) return;
+
             var (_, freeMb, standbyMb) = ReadLightweightMemoryMb();
             if (!ShouldPurgeStandby(standbyMb, freeMb, cfg.StandbyThresholdMb, cfg.FreeMemoryThresholdMb))
                 return;
@@ -265,21 +268,8 @@ public static class IslcTimerEngine
             if ((DateTime.UtcNow - _lastPurgeUtc).TotalSeconds < 30) return;
             _lastPurgeUtc = DateTime.UtcNow;
 
-            bool purged = false;
-            if (Engine.IsCurrentProcessAdmin())
+            if (MemoryCleanerEngine.ExecuteElevatedClean("standby"))
             {
-                purged = MemoryCleanerEngine.ExecuteElevatedClean("standby");
-            }
-            else
-            {
-                // Non-elevated safe fallback: trim idle non-game working sets without interrupting fullscreen games with UAC
-                var (cnt, _) = ProcessManager.TrimIdleUserWorkingSets(new System.Collections.Generic.HashSet<int> { Process.GetCurrentProcess().Id });
-                purged = cnt > 0;
-            }
-
-            if (purged)
-            {
-                Thread.Sleep(150);
                 var (_, _, afterSb) = ReadLightweightMemoryMb();
                 double freed = Math.Max(0, standbyMb - afterSb);
                 lock (_lock)
@@ -291,6 +281,7 @@ public static class IslcTimerEngine
             }
         }
         catch { }
+        finally { Interlocked.Exchange(ref _tickInFlight, 0); }
     }
 
     public static IslcConfig LoadConfig()

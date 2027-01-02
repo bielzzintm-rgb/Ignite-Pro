@@ -10,26 +10,39 @@ using System.Windows.Shapes;
 /// </summary>
 public static class VectorIcons
 {
+    private static readonly System.Collections.Generic.Dictionary<string, Geometry> _geomCache =
+        new System.Collections.Generic.Dictionary<string, Geometry>(StringComparer.OrdinalIgnoreCase);
+
+    private static readonly Geometry LogoG1 = ParseFrozen("M16.5,1 C20.5,8.5 28.5,11.5 25.5,22 C23,30.5 9,31 6,21.5 C4,15 10.5,10.5 10.5,6.5 L13.2,13.5 Q17.8,9 16.5,1 Z");
+    private static readonly Geometry LogoG2 = ParseFrozen("M15.8,11.5 C19.5,16 22.5,20 19.5,25.5 C17.5,28.5 12,28.5 10.8,24.5 C9.8,21 13,18.5 15.8,11.5 Z");
+    private static readonly Geometry LogoG3 = ParseFrozen("M16,17.5 C17.8,20.5 18.8,22.8 17,25.5 C15.8,27 13.5,26.8 13,24.8 C12.5,22.8 14.5,20.5 16,17.5 Z");
+    private static readonly Brush LogoB1 = ThemePalette.Grad("#FF3B5C", "#9333EA", 90);
+    private static readonly Brush LogoB2 = ThemePalette.Grad("#FF8FA3", "#C084FC", 90);
+
+    private static Geometry ParseFrozen(string data)
+    {
+        var g = Geometry.Parse(data);
+        if (g.CanFreeze) g.Freeze();
+        return g;
+    }
+
+    private static Geometry GetCachedGeometry(string name)
+    {
+        string key = name ?? "";
+        if (!_geomCache.TryGetValue(key, out var g))
+        {
+            g = ParseFrozen(GetLucidePath(key));
+            _geomCache[key] = g;
+        }
+        return g;
+    }
+
     public static UIElement CreateLogo(double size = 28)
     {
         var canvas = new Canvas { Width = 32, Height = 32 };
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M16.5,1 C20.5,8.5 28.5,11.5 25.5,22 C23,30.5 9,31 6,21.5 C4,15 10.5,10.5 10.5,6.5 L13.2,13.5 Q17.8,9 16.5,1 Z"),
-            Fill = ThemePalette.Grad("#FF3B5C", "#9333EA", 90)
-        });
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M15.8,11.5 C19.5,16 22.5,20 19.5,25.5 C17.5,28.5 12,28.5 10.8,24.5 C9.8,21 13,18.5 15.8,11.5 Z"),
-            Fill = ThemePalette.Grad("#FF8FA3", "#C084FC", 90),
-            Opacity = 0.88
-        });
-        canvas.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M16,17.5 C17.8,20.5 18.8,22.8 17,25.5 C15.8,27 13.5,26.8 13,24.8 C12.5,22.8 14.5,20.5 16,17.5 Z"),
-            Fill = Brushes.White,
-            Opacity = 0.94
-        });
+        canvas.Children.Add(new Path { Data = LogoG1, Fill = LogoB1 });
+        canvas.Children.Add(new Path { Data = LogoG2, Fill = LogoB2, Opacity = 0.88 });
+        canvas.Children.Add(new Path { Data = LogoG3, Fill = Brushes.White, Opacity = 0.94 });
 
         return new Viewbox
         {
@@ -43,10 +56,9 @@ public static class VectorIcons
     public static UIElement Create(string name, Brush strokeOrFill, double size = 16, bool filled = false)
     {
         var canvas = new Canvas { Width = 24, Height = 24 };
-        string d = GetLucidePath(name);
         var path = new Path
         {
-            Data = Geometry.Parse(d)
+            Data = GetCachedGeometry(name)
         };
 
         if (filled)

@@ -13,14 +13,12 @@ using System.Windows.Media.Effects;
 using System.Windows.Shapes;
 
 /// <summary>
-/// MSI Afterburner / RTSS-style Floating OSD Window v2 (Ignite Pro 9.4).
-/// - Zero DLL injection (100% Riot Vanguard / EAC / BattlEye safe).
-/// - Installs out-of-context WinEventHook (EVENT_SYSTEM_FOREGROUND + EVENT_SYSTEM_MINIMIZEEND)
-///   and checks GW_HWNDPREV so whenever a borderless / flip-model game takes focus or climbs in Z-order,
-///   the overlay immediately re-asserts HWND_TOPMOST (SWP_NOACTIVATE) on top of the game!
-/// - Full Multi-Monitor physical rcMonitor positioning (automatically follows the game's monitor
-///   or locks to Monitor 1 144Hz / Monitor 2 180Hz).
-/// - Also formats colored OSD text for optional RTSSSharedMemoryV2 mirroring (Exclusive Fullscreen).
+/// Ultra-Zero-Overhead MSI Afterburner / RTSS-style Floating OSD Window v3 (Ignite Pro 9.5).
+/// - Retains the WPF visual tree across ticks: mutates TextBlock.Text & Polyline.Points in place
+///   (ZERO visual tree rebuilds, ZERO per-TextBlock DropShadowEffect shaders, frozen static brushes/font).
+/// - Smart Z-order check: walks GW_HWNDPREV specifically checking if foreground HWND climbed above us
+///   (eliminates constant 500ms SetWindowPos fighting DWM/Independent Flip!).
+/// - WinEventHooks are uninstalled while hidden so idle footprint is strictly 0%.
 /// </summary>
 public class OverlayOsdWindow : Window
 {
@@ -78,11 +76,188 @@ public class OverlayOsdWindow : Window
     [DllImport("kernel32.dll")]
     private static extern ulong GetTickCount64();
 
+    // Cached frozen rendering resources (zero allocations per 500ms tick!)
+    private static readonly FontFamily MonoFont = new FontFamily("Consolas");
+    private static readonly SolidColorBrush SparkGuideBrush = CreateFrozenBrush(Color.FromArgb(60, 255, 255, 255));
+    private static readonly DropShadowEffect TransparentModeShadow = CreateFrozenShadow();
+    private static readonly Dictionary<string, (Brush label, Brush valMain, Brush valAccent, Brush valGood, Brush graph)> ColorCache =
+        new Dictionary<string, (Brush, Brush, Brush, Brush, Brush)>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["afterburner"] = (ThemePalette.B("#FF8C00"), ThemePalette.B("#FFE066"), ThemePalette.B("#38BDF8"), ThemePalette.B("#4ADE80"), ThemePalette.B("#FF8C00")),
+            ["ignite"]      = (ThemePalette.B("#FF3B5C"), ThemePalette.B("#F8FAFC"), ThemePalette.B("#C084FC"), ThemePalette.B("#4ADE80"), ThemePalette.B("#FF3B5C")),
+            ["neongreen"]   = (ThemePalette.B("#22C55E"), ThemePalette.B("#DCFCE7"), ThemePalette.B("#86EFAC"), ThemePalette.B("#4ADE80"), ThemePalette.B("#22C55E")),
+            ["cleanwhite"]  = (ThemePalette.B("#94A3B8"), ThemePalette.B("#FFFFFF"), ThemePalette.B("#E2E8F0"), ThemePalette.B("#FFFFFF"), ThemePalette.B("#E2E8F0"))
+        };
+    private static readonly Dictionary<int, (Brush bg, Brush border)> OpacityBrushCache = new Dictionary<int, (Brush, Brush)>();
+
+    private static SolidColorBrush CreateFrozenBrush(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
+    private static DropShadowEffect CreateFrozenShadow()
+    {
+        var e = new DropShadowEffect { Color = Colors.Black, BlurRadius = 2.5, ShadowDepth = 1.0, Opacity = 0.90 };
+        e.Freeze();
+        return e;
+    }
+
+    private static (Brush bg, Brush border) GetCachedBackdropBrushes(int opacityPct)
+    {
+        int clamped = Math.Max(0, Math.Min(90, opacityPct));
+        if (!OpacityBrushCache.TryGetValue(clamped, out var pair))
+        {
+            byte bgAlpha = (byte)Math.Round(clamped * 2.55);
+            pair = (
+                CreateFrozenBrush(Color.FromArgb(bgAlpha, 8, 11, 18)),
+                CreateFrozenBrush(Color.FromArgb((byte)Math.Min(120, bgAlpha + 25), 255, 255, 255))
+            );
+            OpacityBrushCache[clamped] = pair;
+        }
+        return pair;
+    }
+
+    /// <summary>
+    /// Retained visual tree controller: creates WPF nodes once per layout/config change,
+    /// then updates TextBlock.Text & Polyline.Points in place on every 500ms tick!
+    /// </summary>
+    public sealed class RetainedOsdVisual
+    {
+        public Border Root { get; private set; }
+        private string _structureKey = "";
+        private readonly List<(TextBlock tagTb, TextBlock valTb)> _rowSlots = new List<(TextBlock, TextBlock)>();
+        private Polyline _sparkLine;
+        private PointCollection _sparkPts;
+
+        public Border Update(OverlayOsdConfig cfg, TelemetrySnapshot snap, FpsMetricsSnapshot fps, bool dragMode)
+        {
+            cfg = cfg ?? OverlayOsdConfig.CreateDefault();
+            var lines = BuildMetricLines(cfg, snap, fps);
+            bool horizontal = string.Equals(cfg.LayoutMode, "Horizontal", StringComparison.OrdinalIgnoreCase);
+            bool showGraph = !horizontal && cfg.VisibleMetrics != null && cfg.VisibleMetrics.Contains("frametime_graph");
+            double fs = Math.Max(11, Math.Min(20, cfg.FontSize));
+
+            // Structural fingerprint: rebuild visual tree ONLY if count/tags/style/font/opacity/drag changed
+            var keySb = new StringBuilder(64);
+            keySb.Append(cfg.LayoutMode).Append('|').Append(cfg.ColorPreset).Append('|')
+                 .Append(cfg.FontSize).Append('|').Append(cfg.BgOpacityPercent).Append('|')
+                 .Append(dragMode ? '1' : '0').Append('|').Append(showGraph ? '1' : '0').Append('|');
+            for (int i = 0; i < lines.Count; i++)
+                keySb.Append(lines[i].tag).Append(lines[i].colorSlot).Append(',');
+            string newKey = keySb.ToString();
+
+            if (Root == null || !string.Equals(_structureKey, newKey, StringComparison.Ordinal))
+            {
+                _structureKey = newKey;
+                BuildTree(cfg, lines, horizontal, showGraph, fs, dragMode);
+            }
+
+            // Fast in-place text update (only touches DependencyProperty if text actually changed!)
+            for (int i = 0; i < lines.Count && i < _rowSlots.Count; i++)
+            {
+                var tb = _rowSlots[i].valTb;
+                string txt = lines[i].text;
+                if (!string.Equals(tb.Text, txt, StringComparison.Ordinal))
+                    tb.Text = txt;
+            }
+
+            if (showGraph && _sparkPts != null)
+                UpdateSparklinePoints(_sparkPts, fps?.RecentFrameTimesMs, 210, 26);
+
+            return Root;
+        }
+
+        private void BuildTree(OverlayOsdConfig cfg, List<(string tag, string text, int colorSlot)> lines, bool horizontal, bool showGraph, double fs, bool dragMode)
+        {
+            _rowSlots.Clear();
+            _sparkLine = null;
+            _sparkPts = null;
+
+            var (cLabel, cVal, cAccent, cGood, cGraph) = ResolveColors(cfg.ColorPreset);
+            var (bgBrush, borderBrush) = GetCachedBackdropBrushes(cfg.BgOpacityPercent);
+            Brush BrushForSlot(int slot) => slot == 0 ? cGood : (slot == 2 ? cAccent : cVal);
+
+            Panel container;
+            if (horizontal)
+            {
+                var wp = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                for (int i = 0; i < lines.Count; i++)
+                {
+                    var item = lines[i];
+                    var seg = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(i == 0 ? 0 : 12, 0, 0, 0) };
+                    var tTag = new TextBlock { Text = item.tag + " ", Foreground = cLabel, FontFamily = MonoFont, FontSize = fs, FontWeight = FontWeights.Bold };
+                    var tVal = new TextBlock { Text = item.text, Foreground = BrushForSlot(item.colorSlot), FontFamily = MonoFont, FontSize = fs, FontWeight = FontWeights.Bold };
+                    seg.Children.Add(tTag);
+                    seg.Children.Add(tVal);
+                    wp.Children.Add(seg);
+                    _rowSlots.Add((tTag, tVal));
+                }
+                container = wp;
+            }
+            else
+            {
+                var sp = new StackPanel();
+                if (dragMode)
+                {
+                    sp.Children.Add(new TextBlock
+                    {
+                        Text = "✥ ARRASTE PARA POSICIONAR • ALT+F10",
+                        Foreground = cLabel,
+                        FontFamily = MonoFont,
+                        FontSize = Math.Max(10, fs - 2),
+                        FontWeight = FontWeights.Bold,
+                        Margin = new Thickness(0, 0, 0, 4)
+                    });
+                }
+
+                double tagColW = Math.Max(36, fs * 3.1);
+                for (int i = 0; i < lines.Count; i++)
+                {
+                    var item = lines[i];
+                    var row = new Grid { Margin = new Thickness(0, 0.5, 0, 0.5) };
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(tagColW) });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                    var tTag = new TextBlock { Text = item.tag, Foreground = cLabel, FontFamily = MonoFont, FontSize = fs, FontWeight = FontWeights.Bold };
+                    var tVal = new TextBlock { Text = item.text, Foreground = BrushForSlot(item.colorSlot), FontFamily = MonoFont, FontSize = fs, FontWeight = FontWeights.Bold };
+                    Grid.SetColumn(tVal, 1);
+                    row.Children.Add(tTag);
+                    row.Children.Add(tVal);
+                    sp.Children.Add(row);
+                    _rowSlots.Add((tTag, tVal));
+                }
+
+                if (showGraph)
+                {
+                    var canvas = new Canvas { Width = 210, Height = 26, ClipToBounds = true, Margin = new Thickness(0, 5, 0, 1) };
+                    canvas.Children.Add(new Line { X1 = 0, Y1 = 25, X2 = 210, Y2 = 25, Stroke = SparkGuideBrush, StrokeThickness = 1 });
+                    _sparkPts = new PointCollection(48);
+                    _sparkLine = new Polyline { Points = _sparkPts, Stroke = cGraph, StrokeThickness = 1.6, StrokeLineJoin = PenLineJoin.Round };
+                    canvas.Children.Add(_sparkLine);
+                    sp.Children.Add(canvas);
+                }
+                container = sp;
+            }
+
+            // ZERO per-TextBlock DropShadowEffect shaders! Only apply 1 frozen shadow on container when fully transparent (BgOpacity == 0)
+            if (cfg.BgOpacityPercent <= 5)
+                container.Effect = TransparentModeShadow;
+
+            Root = new Border
+            {
+                Background = bgBrush,
+                BorderBrush = dragMode ? cLabel : borderBrush,
+                BorderThickness = new Thickness(dragMode ? 1.5 : 0.8),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(10, 6, 10, 6),
+                MinWidth = horizontal ? 0 : 230,
+                Child = container
+            };
+        }
+    }
+
     private OverlayOsdConfig _cfg;
     private bool _dragMode;
     private bool _stylesApplied;
     private bool _lastAppliedClickThrough;
     private readonly Border _host;
+    private readonly RetainedOsdVisual _retained = new RetainedOsdVisual();
 
     private IntPtr _fgHook = IntPtr.Zero;
     private IntPtr _minHook = IntPtr.Zero;
@@ -139,13 +314,13 @@ public class OverlayOsdWindow : Window
         SourceInitialized += (s, e) =>
         {
             ApplyExtendedStyles(force: true);
-            InstallForegroundHooks();
+            StartHooks();
         };
-        Loaded += (s, e) => ApplyPositionAndAssertTopmost(forceTopmost: true);
-        Closed += (s, e) => UninstallForegroundHooks();
+        Loaded += (s, e) => ApplyPositionAndAssertTopmost(forceTopmost: true, preResolvedMon: null);
+        Closed += (s, e) => StopHooks();
     }
 
-    private void InstallForegroundHooks()
+    public void StartHooks()
     {
         try
         {
@@ -157,7 +332,7 @@ public class OverlayOsdWindow : Window
         catch { }
     }
 
-    private void UninstallForegroundHooks()
+    public void StopHooks()
     {
         try { if (_fgHook != IntPtr.Zero) { UnhookWinEvent(_fgHook); _fgHook = IntPtr.Zero; } } catch { }
         try { if (_minHook != IntPtr.Zero) { UnhookWinEvent(_minHook); _minHook = IntPtr.Zero; } } catch { }
@@ -170,7 +345,7 @@ public class OverlayOsdWindow : Window
         {
             Dispatcher.BeginInvoke(new Action(() =>
             {
-                if (IsVisible) ApplyPositionAndAssertTopmost(forceTopmost: true);
+                if (IsVisible) ApplyPositionAndAssertTopmost(forceTopmost: true, preResolvedMon: null);
             }));
         }
         catch { }
@@ -180,21 +355,23 @@ public class OverlayOsdWindow : Window
     {
         _dragMode = dragMode;
         ApplyExtendedStyles(force: true);
-        ApplyPositionAndAssertTopmost(forceTopmost: true);
+        ApplyPositionAndAssertTopmost(forceTopmost: true, preResolvedMon: null);
     }
 
     public void UpdateConfigAndRender(OverlayOsdConfig cfg, TelemetrySnapshot snap, FpsMetricsSnapshot fps)
     {
         _cfg = cfg ?? _cfg;
-        _host.Child = BuildOsdVisual(_cfg, snap, fps, _dragMode);
+        var root = _retained.Update(_cfg, snap, fps, _dragMode);
+        if (!ReferenceEquals(_host.Child, root))
+            _host.Child = root;
         ApplyExtendedStyles(force: false);
-        ApplyPositionAndAssertTopmost(forceTopmost: false);
+        ApplyPositionAndAssertTopmost(forceTopmost: false, preResolvedMon: fps?.ResolvedMonitor);
     }
 
     public void EnsureTopmostNow()
     {
         if (!IsVisible) return;
-        ApplyPositionAndAssertTopmost(forceTopmost: true);
+        ApplyPositionAndAssertTopmost(forceTopmost: true, preResolvedMon: null);
     }
 
     private void ApplyExtendedStyles(bool force)
@@ -222,24 +399,36 @@ public class OverlayOsdWindow : Window
         catch { }
     }
 
-    public void ApplyPositionAndAssertTopmost(bool forceTopmost)
+    private static bool IsWindowAboveUs(IntPtr ourHwnd, IntPtr targetHwnd)
+    {
+        if (targetHwnd == IntPtr.Zero || targetHwnd == ourHwnd) return false;
+        IntPtr cur = GetWindow(ourHwnd, GW_HWNDPREV);
+        int steps = 0;
+        while (cur != IntPtr.Zero && steps++ < 16)
+        {
+            if (cur == targetHwnd) return true;
+            cur = GetWindow(cur, GW_HWNDPREV);
+        }
+        return false;
+    }
+
+    public void ApplyPositionAndAssertTopmost(bool forceTopmost, DisplayMonitorInfo preResolvedMon = null)
     {
         try
         {
             var hwnd = new WindowInteropHelper(this).Handle;
             if (hwnd == IntPtr.Zero) return;
 
-            // Measure actual physical size in screen pixels
             int physW = 280, physH = 150;
-            if (GetWindowRect(hwnd, out var selfRc) && selfRc.Width > 20 && selfRc.Height > 20)
+            bool haveCur = GetWindowRect(hwnd, out var cur);
+            if (haveCur && cur.Width > 20 && cur.Height > 20)
             {
-                physW = selfRc.Width;
-                physH = selfRc.Height;
+                physW = cur.Width;
+                physH = cur.Height;
             }
 
-            // Pick target monitor (automatically follows the active game's monitor when TargetMonitor == "Auto"!)
             IntPtr fg = GetForegroundWindow();
-            var mon = DisplayMonitorHelper.ResolveTargetMonitor(_cfg.TargetMonitor, fg);
+            var mon = preResolvedMon ?? DisplayMonitorHelper.ResolveTargetMonitor(_cfg.TargetMonitor, fg);
             const int pad = 16;
 
             int x, y;
@@ -261,18 +450,19 @@ public class OverlayOsdWindow : Window
                     x = (int)Math.Round(_cfg.CustomLeft);
                     y = (int)Math.Round(_cfg.CustomTop);
                     break;
-                default: // TopLeft
+                default:
                     x = mon.Left + pad;
                     y = mon.Top + pad;
                     break;
             }
 
-            // Check if another window (e.g., Valorant Borderless Fullscreen!) climbed ABOVE our overlay in Z-order
+            // Smart Z-order check: only re-assert HWND_TOPMOST if we actually lost WS_EX_TOPMOST
+            // OR if the foreground game window itself climbed ABOVE our overlay (no blind 500ms SetWindowPos spam!)
             bool lostTopZ = forceTopmost
-                || GetWindow(hwnd, GW_HWNDPREV) != IntPtr.Zero
-                || (GetWindowLong(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) == 0;
+                || (GetWindowLong(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) == 0
+                || IsWindowAboveUs(hwnd, fg);
 
-            bool moved = !GetWindowRect(hwnd, out var cur) || Math.Abs(cur.Left - x) > 2 || Math.Abs(cur.Top - y) > 2;
+            bool moved = !haveCur || Math.Abs(cur.Left - x) > 3 || Math.Abs(cur.Top - y) > 3;
 
             if (lostTopZ || moved)
             {
@@ -284,10 +474,6 @@ public class OverlayOsdWindow : Window
         catch { }
     }
 
-    /// <summary>
-    /// Converts the active foreground game window into clean Borderless Fullscreen (fills rcMonitor),
-    /// allowing instant zero-injection overlay visibility with Windows 11 Flip Model latency (Alt+F11).
-    /// </summary>
     public static (bool ok, string message) ForceForegroundGameBorderless()
     {
         try
@@ -299,8 +485,7 @@ public class OverlayOsdWindow : Window
             if (pid == 0 || pid == (uint)Process.GetCurrentProcess().Id)
                 return (false, "Abra ou clique na janela do jogo primeiro e pressione Alt + F11.");
 
-            string pname = "";
-            try { using (var p = Process.GetProcessById((int)pid)) pname = p.ProcessName; } catch { }
+            string pname = TelemetryEngine.QueryProcessShortNameFast(pid);
             if (string.Equals(pname, "explorer", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(pname, "dwm", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(pname, "SearchHost", StringComparison.OrdinalIgnoreCase))
@@ -321,17 +506,9 @@ public class OverlayOsdWindow : Window
 
     private static (Brush label, Brush valMain, Brush valAccent, Brush valGood, Brush graph) ResolveColors(string preset)
     {
-        switch ((preset ?? "Afterburner").ToLowerInvariant())
-        {
-            case "ignite":
-                return (ThemePalette.B("#FF3B5C"), ThemePalette.B("#F8FAFC"), ThemePalette.B("#C084FC"), ThemePalette.B("#4ADE80"), ThemePalette.B("#FF3B5C"));
-            case "neongreen":
-                return (ThemePalette.B("#22C55E"), ThemePalette.B("#DCFCE7"), ThemePalette.B("#86EFAC"), ThemePalette.B("#4ADE80"), ThemePalette.B("#22C55E"));
-            case "cleanwhite":
-                return (ThemePalette.B("#94A3B8"), ThemePalette.B("#FFFFFF"), ThemePalette.B("#E2E8F0"), ThemePalette.B("#FFFFFF"), ThemePalette.B("#E2E8F0"));
-            default:
-                return (ThemePalette.B("#FF8C00"), ThemePalette.B("#FFE066"), ThemePalette.B("#38BDF8"), ThemePalette.B("#4ADE80"), ThemePalette.B("#FF8C00"));
-        }
+        if (!string.IsNullOrEmpty(preset) && ColorCache.TryGetValue(preset, out var cached))
+            return cached;
+        return ColorCache["afterburner"];
     }
 
     private static List<(string tag, string text, int colorSlot)> BuildMetricLines(OverlayOsdConfig cfg, TelemetrySnapshot snap, FpsMetricsSnapshot fps)
@@ -341,10 +518,9 @@ public class OverlayOsdWindow : Window
         fps = fps ?? new FpsMetricsSnapshot();
 
         bool Has(string id) => cfg.VisibleMetrics != null && cfg.VisibleMetrics.Contains(id);
-        var lines = new List<(string tag, string text, int colorSlot)>(); // colorSlot: 0=good, 1=valMain, 2=valAccent
+        var lines = new List<(string tag, string text, int colorSlot)>(8);
 
-        // 1. FPS / FrameTime / 1% Low (always real game FPS — never pretend monitor Hz is FPS!)
-        var fpsParts = new List<string>();
+        var fpsParts = new List<string>(3);
         if (Has("fps"))
             fpsParts.Add(fps.Fps > 0.5 ? $"{fps.Fps:0} FPS" : "0 FPS");
         if (Has("frametime") && fps.FrameTimeMs > 0.05)
@@ -357,8 +533,7 @@ public class OverlayOsdWindow : Window
             lines.Add((tag, string.Join("  ", fpsParts), 0));
         }
 
-        // 2. GPU
-        var gpuParts = new List<string>();
+        var gpuParts = new List<string>(4);
         if (Has("gpu_usage"))
             gpuParts.Add(double.IsNaN(snap.GpuUsagePercent) ? "—%" : $"{snap.GpuUsagePercent:0}%");
         if (Has("gpu_temp"))
@@ -379,8 +554,7 @@ public class OverlayOsdWindow : Window
         if (gpuParts.Count > 0)
             lines.Add(("GPU", string.Join("  ", gpuParts), 1));
 
-        // 3. CPU
-        var cpuParts = new List<string>();
+        var cpuParts = new List<string>(4);
         if (Has("cpu_usage"))
             cpuParts.Add(double.IsNaN(snap.CpuUsagePercent) ? "—%" : $"{snap.CpuUsagePercent:0}%");
         if (Has("cpu_clock"))
@@ -392,7 +566,6 @@ public class OverlayOsdWindow : Window
         if (cpuParts.Count > 0)
             lines.Add(("CPU", string.Join("  ", cpuParts), 2));
 
-        // 4. RAM + MEM Detail
         if (Has("ram_usage"))
         {
             string ramTxt = (!double.IsNaN(snap.RamUsedGb) && !double.IsNaN(snap.RamTotalGb) && snap.RamTotalGb > 0)
@@ -408,8 +581,7 @@ public class OverlayOsdWindow : Window
             lines.Add(("MEM", $"Tot {tot} • Liv {free} • Stb {sb}", 1));
         }
 
-        // 5. Network
-        var netParts = new List<string>();
+        var netParts = new List<string>(2);
         if (Has("net_ping"))
         {
             string p = double.IsNaN(snap.PingMs) ? "—" : $"{snap.PingMs:0}ms";
@@ -425,18 +597,17 @@ public class OverlayOsdWindow : Window
         if (netParts.Count > 0)
             lines.Add(("NET", string.Join("  ", netParts), 2));
 
-        // 6. Disk
         if (Has("disk_free"))
             lines.Add(("SSD", $"{snap.SystemDriveFreeGb:0}/{snap.SystemDriveTotalGb:0} GB livre", 1));
 
-        // 7. Clock / Uptime & ISLC Timer
-        var sysParts = new List<string>();
+        var sysParts = new List<string>(2);
         if (Has("clock_uptime"))
             sysParts.Add($"{DateTime.Now:HH:mm:ss} • Up {Rules.FormatTaskManagerUptime(TimeSpan.FromMilliseconds(GetTickCount64()))}");
         if (Has("timer_islc"))
         {
-            var islc = IslcTimerEngine.GetStatus();
-            sysParts.Add($"Timer {islc.CurrentTimerMs:0.00}ms");
+            // Lightweight ntdll query (zero PDH PerformanceCounter reads!)
+            double curMs = IslcTimerEngine.QueryTimerResolution().currentMs;
+            sysParts.Add($"Timer {curMs:0.00}ms");
         }
         if (sysParts.Count > 0)
             lines.Add(("SYS", string.Join("  ", sysParts), 0));
@@ -447,14 +618,10 @@ public class OverlayOsdWindow : Window
         return lines;
     }
 
-    /// <summary>
-    /// Formats RTSS-tagged ASCII text (<C0>/<C1>/<C2>/<C3>) for optional RTSSSharedMemoryV2 mirroring
-    /// so Exclusive Fullscreen games display the exact selected Ignite Pro metrics!
-    /// </summary>
     public static string BuildRtssFormattedText(OverlayOsdConfig cfg, TelemetrySnapshot snap, FpsMetricsSnapshot fps)
     {
         var lines = BuildMetricLines(cfg, snap, fps);
-        var sb = new StringBuilder();
+        var sb = new StringBuilder(256);
         sb.Append("<C0=FF8C00><C1=4ADE80><C2=FFE066><C3=38BDF8>");
         bool horiz = string.Equals(cfg?.LayoutMode, "Horizontal", StringComparison.OrdinalIgnoreCase);
         for (int i = 0; i < lines.Count; i++)
@@ -470,119 +637,31 @@ public class OverlayOsdWindow : Window
 
     public static UIElement BuildOsdVisual(OverlayOsdConfig cfg, TelemetrySnapshot snap, FpsMetricsSnapshot fps, bool dragMode = false)
     {
-        cfg = cfg ?? OverlayOsdConfig.CreateDefault();
-        var (cLabel, cVal, cAccent, cGood, cGraph) = ResolveColors(cfg.ColorPreset);
-        byte bgAlpha = (byte)Math.Round(Math.Max(0, Math.Min(90, cfg.BgOpacityPercent)) * 2.55);
-        var bgBrush = new SolidColorBrush(Color.FromArgb(bgAlpha, 8, 11, 18));
-        bgBrush.Freeze();
-
-        var shadow = new DropShadowEffect { Color = Colors.Black, BlurRadius = 3, ShadowDepth = 1.2, Opacity = 0.92 };
-        double fs = Math.Max(11, Math.Min(20, cfg.FontSize));
-        var mono = new FontFamily("Consolas");
-
-        var lines = BuildMetricLines(cfg, snap, fps);
-        bool horizontal = string.Equals(cfg.LayoutMode, "Horizontal", StringComparison.OrdinalIgnoreCase);
-        bool showGraph = cfg.VisibleMetrics != null && cfg.VisibleMetrics.Contains("frametime_graph");
-
-        Brush BrushForSlot(int slot) => slot == 0 ? cGood : (slot == 2 ? cAccent : cVal);
-
-        Panel container;
-        if (horizontal)
-        {
-            var wp = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            for (int i = 0; i < lines.Count; i++)
-            {
-                var item = lines[i];
-                var seg = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(i == 0 ? 0 : 12, 0, 0, 0) };
-                seg.Children.Add(new TextBlock { Text = item.tag + " ", Foreground = cLabel, FontFamily = mono, FontSize = fs, FontWeight = FontWeights.Bold, Effect = shadow });
-                seg.Children.Add(new TextBlock { Text = item.text, Foreground = BrushForSlot(item.colorSlot), FontFamily = mono, FontSize = fs, FontWeight = FontWeights.Bold, Effect = shadow });
-                wp.Children.Add(seg);
-            }
-            container = wp;
-        }
-        else
-        {
-            var sp = new StackPanel();
-            if (dragMode)
-            {
-                sp.Children.Add(new TextBlock
-                {
-                    Text = "✥ ARRASTE PARA POSICIONAR • ALT+F10",
-                    Foreground = cLabel,
-                    FontFamily = mono,
-                    FontSize = Math.Max(10, fs - 2),
-                    FontWeight = FontWeights.Bold,
-                    Margin = new Thickness(0, 0, 0, 4)
-                });
-            }
-
-            foreach (var item in lines)
-            {
-                var row = new Grid { Margin = new Thickness(0, 0.5, 0, 0.5) };
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(36, fs * 3.1)) });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-                var tTag = new TextBlock { Text = item.tag, Foreground = cLabel, FontFamily = mono, FontSize = fs, FontWeight = FontWeights.Bold, Effect = shadow };
-                var tVal = new TextBlock { Text = item.text, Foreground = BrushForSlot(item.colorSlot), FontFamily = mono, FontSize = fs, FontWeight = FontWeights.Bold, Effect = shadow };
-                Grid.SetColumn(tVal, 1);
-                row.Children.Add(tTag);
-                row.Children.Add(tVal);
-                sp.Children.Add(row);
-            }
-
-            if (showGraph)
-            {
-                var gCanvas = BuildFrameTimeSparkline(fps?.RecentFrameTimesMs, cGraph, 210, 26);
-                gCanvas.Margin = new Thickness(0, 5, 0, 1);
-                sp.Children.Add(gCanvas);
-            }
-            container = sp;
-        }
-
-        return new Border
-        {
-            Background = bgBrush,
-            BorderBrush = dragMode ? cLabel : new SolidColorBrush(Color.FromArgb((byte)Math.Min(120, bgAlpha + 25), 255, 255, 255)),
-            BorderThickness = new Thickness(dragMode ? 1.5 : 0.8),
-            CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(10, 6, 10, 6),
-            Child = container
-        };
+        return new RetainedOsdVisual().Update(cfg, snap, fps, dragMode);
     }
 
-    private static Canvas BuildFrameTimeSparkline(List<double> samples, Brush stroke, double width, double height)
+    private static void UpdateSparklinePoints(PointCollection pts, List<double> samples, double width, double height)
     {
-        var canvas = new Canvas { Width = width, Height = height, ClipToBounds = true };
-        var guide = new Line { X1 = 0, Y1 = height - 1, X2 = width, Y2 = height - 1, Stroke = new SolidColorBrush(Color.FromArgb(60, 255, 255, 255)), StrokeThickness = 1 };
-        canvas.Children.Add(guide);
-
-        var pts = new PointCollection();
+        pts.Clear();
         if (samples == null || samples.Count < 2)
         {
             pts.Add(new Point(0, height * 0.65));
             pts.Add(new Point(width, height * 0.65));
+            return;
         }
-        else
+        double maxVal = 20.0;
+        for (int i = 0; i < samples.Count; i++)
+            if (samples[i] > maxVal) maxVal = samples[i];
+        double scaleMax = maxVal * 1.15;
+        int n = samples.Count;
+        double denom = Math.Max(1, n - 1);
+        for (int i = 0; i < n; i++)
         {
-            double maxMs = Math.Max(20.0, samples.Max() * 1.15);
-            int n = samples.Count;
-            for (int i = 0; i < n; i++)
-            {
-                double x = (double)i / Math.Max(1, n - 1) * width;
-                double ratio = Math.Min(1.0, Math.Max(0.0, samples[i] / maxMs));
-                double y = height - 2 - (ratio * (height - 5));
-                pts.Add(new Point(x, y));
-            }
+            double x = i / denom * width;
+            double ratio = Math.Min(1.0, Math.Max(0.0, samples[i] / scaleMax));
+            double y = height - 2 - (ratio * (height - 5));
+            pts.Add(new Point(x, y));
         }
-
-        canvas.Children.Add(new Polyline
-        {
-            Points = pts,
-            Stroke = stroke,
-            StrokeThickness = 1.6,
-            StrokeLineJoin = PenLineJoin.Round
-        });
-        return canvas;
     }
 
     private static string ShortenHardwareName(string name, int maxLen)
