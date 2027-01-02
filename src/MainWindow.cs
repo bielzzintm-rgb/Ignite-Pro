@@ -20,10 +20,10 @@ using Forms = System.Windows.Forms;
 using static Engine;
 using static Rules;
 
-[assembly: System.Reflection.AssemblyVersion("9.2.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("9.2.0.0")]
+[assembly: System.Reflection.AssemblyVersion("9.3.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("9.3.0.0")]
 [assembly: System.Reflection.AssemblyProduct("Ignite Pro")]
-[assembly: System.Reflection.AssemblyTitle("Ignite Pro 9.2 (v9.2.0.0)")]
+[assembly: System.Reflection.AssemblyTitle("Ignite Pro 9.3 (v9.3.0.0)")]
 [assembly: System.Reflection.AssemblyCompany("Ignite Pro Open Source Project")]
 [assembly: System.Reflection.AssemblyDescription("Otimizador de desempenho, telemetria e central gamer open-source para Windows 10/11 (x64)")]
 [assembly: System.Reflection.AssemblyCopyright("Copyright (c) Ignite Pro Contributors (MIT License)")]
@@ -35,21 +35,22 @@ public enum AppPage
     GamingMode = 1,
     LiveStream = 2,
     Speedtest = 3,
-    EnergyCpu = 4,
-    MemoryCleaner = 5,
-    DiskOptimizer = 6,
-    Drivers = 7,
-    Debloat = 8,
-    UninstallApps = 9,
-    Processes = 10,
-    Services = 11,
-    Startup = 12,
-    WindowsRepair = 13,
-    ScriptRunner = 14,
-    Defender = 15,
-    CpuOverboost = 16,
-    History = 17,
-    Settings = 18
+    OverlayOsd = 4,
+    EnergyCpu = 5,
+    MemoryCleaner = 6,
+    DiskOptimizer = 7,
+    Drivers = 8,
+    Debloat = 9,
+    UninstallApps = 10,
+    Processes = 11,
+    Services = 12,
+    Startup = 13,
+    WindowsRepair = 14,
+    ScriptRunner = 15,
+    Defender = 16,
+    CpuOverboost = 17,
+    History = 18,
+    Settings = 19
 }
 
 public partial class MainWindow : Window
@@ -61,7 +62,8 @@ public partial class MainWindow : Window
             (AppPage.Dashboard, "dashboard", "Dashboard"),
             (AppPage.GamingMode, "gamepad", "Gaming Mode"),
             (AppPage.LiveStream, "broadcast", "Modo Live / Stream"),
-            (AppPage.Speedtest, "network", "Speedtest (Rede)")
+            (AppPage.Speedtest, "network", "Speedtest (Rede)"),
+            (AppPage.OverlayOsd, "gpu", "Overlay (OSD)")
         }),
         ("OTIMIZAÇÃO", new[]
         {
@@ -124,6 +126,7 @@ public partial class MainWindow : Window
     private Forms.NotifyIcon _tray;
     private readonly DispatcherTimer _timer = new DispatcherTimer();
     private readonly DispatcherTimer _clockTimer = new DispatcherTimer();
+    private readonly DispatcherTimer _overlayTimer = new DispatcherTimer();
     private readonly DispatcherTimer _resizeDebounce = new DispatcherTimer();
     private readonly string _captureDir;
     private int _lastResponsiveBucket = -1;
@@ -285,7 +288,17 @@ public partial class MainWindow : Window
 
     // Fix WPF WindowStyle.None maximizing behind Windows Taskbar (WM_GETMINMAXINFO -> rcWork!)
     private const int WM_GETMINMAXINFO = 0x0024;
+    private const int WM_HOTKEY = 0x0312;
+    private const int HOTKEY_OVERLAY_ID = 9301;
+    private const uint MOD_ALT = 0x0001;
+    private const uint VK_F10 = 0x79;
     private const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct POINT { public int x; public int y; }
@@ -320,6 +333,13 @@ public partial class MainWindow : Window
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        if (msg == WM_HOTKEY && wParam.ToInt32() == HOTKEY_OVERLAY_ID)
+        {
+            EnsureOverlayConfigLoaded();
+            SetOverlayActive(!_overlayCfg.Enabled);
+            handled = true;
+            return IntPtr.Zero;
+        }
         if (msg == WM_GETMINMAXINFO)
         {
             var mmi = (MINMAXINFO)Marshal.PtrToStructure(lParam, typeof(MINMAXINFO));
@@ -406,7 +426,7 @@ public partial class MainWindow : Window
     public MainWindow(string captureDir = null)
     {
         _captureDir = captureDir;
-        Title = "Ignite Pro 9.2 — PC System Optimizer";
+        Title = "Ignite Pro 9.3 — PC System Optimizer";
         var wa = SystemParameters.WorkArea;
         Width = string.IsNullOrEmpty(_captureDir) ? Math.Min(1260, Math.Max(780, Math.Floor(wa.Width * 0.92))) : 1260;
         Height = string.IsNullOrEmpty(_captureDir) ? Math.Min(736, Math.Max(560, Math.Floor(wa.Height * 0.92))) : 736;
@@ -456,7 +476,16 @@ public partial class MainWindow : Window
         {
             _timer.Stop();
             _clockTimer.Stop();
+            _overlayTimer.Stop();
             _resizeDebounce.Stop();
+            try
+            {
+                var hwnd = new WindowInteropHelper(this).Handle;
+                if (hwnd != IntPtr.Zero) UnregisterHotKey(hwnd, HOTKEY_OVERLAY_ID);
+            }
+            catch { }
+            try { _overlayWin?.Close(); } catch { }
+            try { FpsEtwEngine.Stop(); } catch { }
             try { IslcTimerEngine.StopMonitor(); } catch { }
             try { _tray?.Dispose(); } catch { }
         };
@@ -490,6 +519,8 @@ public partial class MainWindow : Window
                 HwndSource.FromHwnd(hwnd)?.AddHook(WndProc);
                 int pref = 2; // DWMWCP_ROUND
                 DwmSetWindowAttribute(hwnd, 33, ref pref, sizeof(int));
+                if (string.IsNullOrEmpty(_captureDir))
+                    RegisterHotKey(hwnd, HOTKEY_OVERLAY_ID, MOD_ALT, VK_F10);
             }
             catch { }
         };
@@ -517,6 +548,13 @@ public partial class MainWindow : Window
                 RefreshTitleBarClocks();
         };
         _clockTimer.Start();
+
+        _overlayTimer.Interval = TimeSpan.FromMilliseconds(500);
+        _overlayTimer.Tick += (s, e) => TickOverlayOsd();
+
+        EnsureOverlayConfigLoaded();
+        if (_overlayCfg.StartWithApp && string.IsNullOrEmpty(_captureDir))
+            SetOverlayActive(true);
 
         Loaded += async (s, e) =>
         {
@@ -589,6 +627,7 @@ public partial class MainWindow : Window
             var menu = new Forms.ContextMenuStrip();
             menu.Items.Add("Abrir Ignite Pro", null, (s, e) => RestoreFromTray());
             menu.Items.Add("Modo Gamer", null, (s, e) => { RestoreFromTray(); Navigate(AppPage.GamingMode); });
+            menu.Items.Add("Alternar Overlay OSD (Alt+F10)", null, (s, e) => { EnsureOverlayConfigLoaded(); SetOverlayActive(!_overlayCfg.Enabled); });
             menu.Items.Add("Debloat Completo", null, (s, e) => { RestoreFromTray(); Navigate(AppPage.Debloat); });
             menu.Items.Add("Desinstalar Apps", null, (s, e) => { RestoreFromTray(); Navigate(AppPage.UninstallApps); });
             menu.Items.Add("-");
@@ -761,7 +800,7 @@ public partial class MainWindow : Window
         string titleSuffix = Engine.GamerModeActive
             ? (IsUltraCompactViewport ? "" : " (Modo Gamer)")
             : (_theme == AppTheme.Gamer && !IsUltraCompactViewport ? " (Gamer)" : "");
-        string titleBase = IsCompactViewport ? "Ignite Pro 9.2" : "Ignite Pro 9.2 — PC System Optimizer";
+        string titleBase = IsCompactViewport ? "Ignite Pro 9.3" : "Ignite Pro 9.3 — PC System Optimizer";
         _titleBarText = new TextBlock
         {
             Text = titleBase + titleSuffix,
@@ -1052,6 +1091,7 @@ public partial class MainWindow : Window
             case AppPage.GamingMode: BuildGamingModePage(); break;
             case AppPage.LiveStream: BuildLiveStreamPage(); break;
             case AppPage.Speedtest: BuildSpeedtestPage(); break;
+            case AppPage.OverlayOsd: BuildOverlayOsdPage(); break;
             case AppPage.EnergyCpu: BuildEnergyCpuPage(); break;
             case AppPage.MemoryCleaner: BuildMemoryCleanerPage(); break;
             case AppPage.DiskOptimizer: BuildDiskOptimizerPage(); break;
@@ -1571,9 +1611,11 @@ public partial class MainWindow : Window
 
     private async Task SampleTelemetryAsync()
     {
-        if (_reading || !IsVisible || _busy) return;
-        // v9.0 Zero-Overhead Game Protection: pause heavy telemetry when a game is running & Ignite Pro is not focused!
-        if (string.IsNullOrEmpty(_captureDir) && !IsActive)
+        bool overlayOn = _overlayCfg != null && _overlayCfg.Enabled;
+        if (_reading || (!IsVisible && !overlayOn) || _busy) return;
+        // v9.0 Zero-Overhead Game Protection: pause heavy telemetry when a game is running & Ignite Pro is not focused
+        // (unless the user explicitly enabled the live Overlay OSD!).
+        if (!overlayOn && string.IsNullOrEmpty(_captureDir) && !IsActive)
         {
             bool gameRunning = await Task.Run(() => TelemetryEngine.IsActiveGameRunning(out _activeGameDetected));
             _gameAutoPauseActive = gameRunning;
@@ -1588,7 +1630,8 @@ public partial class MainWindow : Window
         try
         {
             bool needPerCore = _page == AppPage.EnergyCpu;
-            bool needPing = _page == AppPage.Dashboard || _page == AppPage.GamingMode;
+            bool needPing = _page == AppPage.Dashboard || _page == AppPage.GamingMode ||
+                            (overlayOn && _overlayCfg.VisibleMetrics.Contains("net_ping"));
             _snap = await Task.Run(() => TelemetryEngine.Read(needPerCore, needPing));
 
             RecordHistory("CPU", _snap.CpuUsagePercent);
@@ -1597,7 +1640,10 @@ public partial class MainWindow : Window
             RecordHistory("NET_PING", double.IsNaN(_snap.PingMs) ? _snap.NetDownloadMbps : _snap.PingMs);
             RecordHistory("DISK", _snap.DiskActivityPercent);
 
-            foreach (var cb in _refreshCallbacks.ToArray()) cb();
+            if (IsVisible)
+            {
+                foreach (var cb in _refreshCallbacks.ToArray()) cb();
+            }
         }
         catch { }
         finally { _reading = false; }
@@ -1756,6 +1802,25 @@ public partial class MainWindow : Window
             UpdateLayout();
             SaveVisualPng(Path.Combine(outDir, sh.file));
         }
+
+        // Capture v9.3 Overlay OSD Pro tab (with live preview + full Afterburner metric table!)
+        _theme = AppTheme.Dark;
+        _page = AppPage.OverlayOsd;
+        _lastFpsSnap = new FpsMetricsSnapshot
+        {
+            Fps = 180,
+            FrameTimeMs = 5.5,
+            OnePercentLowFps = 162,
+            MonitorRefreshHz = 180,
+            UsingEtw = true,
+            SourceMode = "ETW DXGI (PresentMon)",
+            RecentFrameTimesMs = new List<double> { 5.4, 5.5, 5.6, 5.5, 5.9, 5.5, 5.4, 5.6, 5.5, 5.7, 5.5, 5.4 }
+        };
+        BuildShellAndDraw();
+        UpdateLayout();
+        await Task.Delay(500);
+        UpdateLayout();
+        SaveVisualPng(Path.Combine(outDir, "46-Overlay-OSD-Tabela-Escuro.png"));
 
         // Capture v9.1 optional CPU Overboost Pro tab in Controle!
         _theme = AppTheme.Dark;
