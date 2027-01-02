@@ -343,10 +343,10 @@ public class OverlayOsdWindow : Window
         bool Has(string id) => cfg.VisibleMetrics != null && cfg.VisibleMetrics.Contains(id);
         var lines = new List<(string tag, string text, int colorSlot)>(); // colorSlot: 0=good, 1=valMain, 2=valAccent
 
-        // 1. FPS / FrameTime / 1% Low
+        // 1. FPS / FrameTime / 1% Low (always real game FPS — never pretend monitor Hz is FPS!)
         var fpsParts = new List<string>();
         if (Has("fps"))
-            fpsParts.Add(fps.Fps > 0.5 ? $"{fps.Fps:0} FPS" : $"{(fps.MonitorRefreshHz > 1 ? fps.MonitorRefreshHz : 60):0} Hz");
+            fpsParts.Add(fps.Fps > 0.5 ? $"{fps.Fps:0} FPS" : "0 FPS");
         if (Has("frametime") && fps.FrameTimeMs > 0.05)
             fpsParts.Add($"{fps.FrameTimeMs:0.0} ms");
         if (Has("fps_1low") && fps.OnePercentLowFps > 0.5)

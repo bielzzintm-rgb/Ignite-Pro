@@ -12,22 +12,24 @@ public class FpsMetricsSnapshot
     public double OnePercentLowFps { get; set; }
     public int TrackedPid { get; set; }
     public string TrackedProcessName { get; set; } = "";
-    public string SourceMode { get; set; } = "Inativo"; // "ETW DXGI/DxgKrnl (PresentMon)" | "DWM Compositor"
+    public string SourceMode { get; set; } = "Inativo";
     public bool UsingEtw { get; set; }
     public bool IsForegroundGameActive { get; set; }
+    public long TotalEtwEventsReceived { get; set; }
     public double MonitorRefreshHz { get; set; } = 60;
     public string MonitorDeviceName { get; set; } = "";
     public List<double> RecentFrameTimesMs { get; set; } = new List<double>();
 }
 
 /// <summary>
-/// Zero-DLL-Injection, 100% Riot Vanguard-safe Real-Time FPS / Frame-Time / 1% Low Engine (v9.4).
-/// - Tracks DX11/DX12 (Microsoft-Windows-DXGI), DX9 (Microsoft-Windows-D3D9), AND Vulkan/OpenGL
-///   (Microsoft-Windows-DxgKrnl Present events — e.g. Minecraft, CS2 Vulkan, emulators).
-/// - Filters out shell/desktop noise (dwm, explorer, SearchHost, IgnitePro) and locks onto the
-///   foreground game PID so FPS and 1% Low are strictly accurate.
-/// - Queries real monitor Hz from Win32 EnumDisplaySettings for the active monitor (e.g. 144 Hz / 180 Hz),
-///   never defaulting to a fake 60 Hz!
+/// Zero-DLL-Injection, 100% Riot Vanguard-safe Real-Time FPS / Frame-Time / 1% Low Engine (v9.4.1).
+/// - Uses exact x64 EVENT_TRACE_LOGFILEW explicit layout ([FieldOffset(424)] EventRecordCallback)
+///   verified live against Windows 11 advapi32.dll!
+/// - Three mutually-exclusive buckets per PID (never double-counts frames!):
+///   1) DXGI (ID 42/54, kw 0x2) & D3D9 (ID 1) -> DirectX 9 / 11 / 12 (Valorant, CS2, Fortnite, GTA V)
+///   2) DxgKrnl Present_Start (ID 184)       -> Vulkan / DirectX kernel flips
+///   3) DxgKrnl PresentHistory (ID 182)      -> OpenGL (Minecraft / Java / Emulators)
+/// - Locks strictly onto the active foreground game PID and reports real monitor Hz via Win32.
 /// </summary>
 public static class FpsEtwEngine
 {
@@ -47,7 +49,7 @@ public static class FpsEtwEngine
     {
         "dwm", "explorer", "SearchHost", "StartMenuExperienceHost", "ShellExperienceHost",
         "TextInputHost", "ApplicationFrameHost", "LockApp", "SystemSettings", "IgnitePro",
-        "csrss", "winlogon", "conhost", "WidgetService", "Widgets"
+        "csrss", "winlogon", "conhost", "WidgetService", "Widgets", "Idle", "System"
     };
 
     [StructLayout(LayoutKind.Sequential)]
@@ -121,24 +123,26 @@ public static class FpsEtwEngine
 
     private delegate void EventRecordCallback(ref EVENT_RECORD eventRecord);
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct EVENT_TRACE_LOGFILE
+    // Exact Windows x64 EVENT_TRACE_LOGFILEW layout (evntrace.h):
+    // 0: LogFileName (8) | 8: LoggerName (8) | 16: CurrentTime (8) | 24: BuffersRead (4) | 28: ProcessTraceMode (4)
+    // 32..119: CurrentEvent (88 bytes) | 120..399: LogfileHeader (280 bytes, includes 172-byte TIME_ZONE_INFORMATION!)
+    // 400: BufferCallback (8) | 408: BufferSize (4) | 412: Filled (4) | 416: EventsLost (4) | 420: pad (4)
+    // 424: EventRecordCallback (8) | 432: IsKernelTrace (4) | 436: pad (4) | 440: Context (8) => Total 448 bytes!
+    [StructLayout(LayoutKind.Explicit, Size = 448, CharSet = CharSet.Unicode)]
+    public struct EVENT_TRACE_LOGFILEW_X64
     {
-        [MarshalAs(UnmanagedType.LPWStr)] public string LogFileName;
-        [MarshalAs(UnmanagedType.LPWStr)] public string LoggerName;
-        public long CurrentTime;
-        public uint BuffersRead;
-        public uint ProcessTraceMode;
-        public IntPtr CurrentEvent_Skip0;
-        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 80)] public byte[] CurrentEventPad;
-        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 176)] public byte[] LogfileHeaderPad;
-        public IntPtr BufferCallback;
-        public uint BufferSize;
-        public uint Filled;
-        public uint EventsLost;
-        public EventRecordCallback EventRecordCallback;
-        public uint IsKernelTrace;
-        public IntPtr Context;
+        [FieldOffset(0)] public IntPtr LogFileName;
+        [FieldOffset(8)] public IntPtr LoggerName;
+        [FieldOffset(16)] public long CurrentTime;
+        [FieldOffset(24)] public uint BuffersRead;
+        [FieldOffset(28)] public uint ProcessTraceMode;
+        [FieldOffset(400)] public IntPtr BufferCallback;
+        [FieldOffset(408)] public uint BufferSize;
+        [FieldOffset(412)] public uint Filled;
+        [FieldOffset(416)] public uint EventsLost;
+        [FieldOffset(424)] public IntPtr EventRecordCallbackPtr;
+        [FieldOffset(432)] public uint IsKernelTrace;
+        [FieldOffset(440)] public IntPtr Context;
     }
 
     [StructLayout(LayoutKind.Sequential, Pack = 1)]
@@ -198,8 +202,8 @@ public static class FpsEtwEngine
     [DllImport("advapi32.dll")]
     private static extern uint EnableTraceEx2(ulong traceHandle, ref Guid providerId, uint controlCode, byte level, ulong matchAnyKeyword, ulong matchAllKeyword, uint timeout, IntPtr enableParameters);
 
-    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
-    private static extern ulong OpenTrace(ref EVENT_TRACE_LOGFILE logfile);
+    [DllImport("advapi32.dll", EntryPoint = "OpenTraceW", CharSet = CharSet.Unicode)]
+    private static extern ulong OpenTraceW(ref EVENT_TRACE_LOGFILEW_X64 logfile);
 
     [DllImport("advapi32.dll")]
     private static extern uint ProcessTrace(ulong[] handleArray, uint handleCount, IntPtr startTime, IntPtr endTime);
@@ -219,27 +223,32 @@ public static class FpsEtwEngine
     [DllImport("kernel32.dll")]
     private static extern bool QueryPerformanceFrequency(out long lpFrequency);
 
+    private class PidBucket
+    {
+        public readonly Queue<long> Stamps = new Queue<long>(256);
+        public readonly List<double> FrameMs = new List<double>(160);
+        public long LastQpc;
+    }
+
     private static readonly object _lock = new object();
     private static readonly int SelfPid = Process.GetCurrentProcess().Id;
-    private static readonly double QpcToMs;
+    private const double FileTimeTicksPerMs = 10000.0;
+    private const long FileTimeTicksPerSec = 10000000L;
 
     private static volatile bool _running;
     private static bool _etwActive;
     private static bool _dxgKrnlEnabled;
     private static ulong _sessionHandle;
     private static ulong _openTraceHandle;
+    private static IntPtr _loggerNamePtr = IntPtr.Zero;
     private static Thread _etwThread;
     private static EventRecordCallback _pinnedCallback;
+    private static long _totalPresentEvents;
 
-    // Separate DXGI/D3D9 vs DxgKrnl stamps per PID so a DX11/DX12 game doesn't double-count frames!
-    private static readonly Dictionary<uint, Queue<long>> _dxgiStamps = new Dictionary<uint, Queue<long>>();
-    private static readonly Dictionary<uint, List<double>> _dxgiFrameMs = new Dictionary<uint, List<double>>();
-    private static readonly Dictionary<uint, long> _dxgiLastQpc = new Dictionary<uint, long>();
-
-    private static readonly Dictionary<uint, Queue<long>> _dxgkStamps = new Dictionary<uint, Queue<long>>();
-    private static readonly Dictionary<uint, List<double>> _dxgkFrameMs = new Dictionary<uint, List<double>>();
-    private static readonly Dictionary<uint, long> _dxgkLastQpc = new Dictionary<uint, long>();
-
+    // 3 strictly separated buckets per PID so frames are NEVER double-counted across providers:
+    private static readonly Dictionary<uint, PidBucket> _dxgiBuckets = new Dictionary<uint, PidBucket>(); // DXGI:42/54 & D3D9:1
+    private static readonly Dictionary<uint, PidBucket> _dxgk184Buckets = new Dictionary<uint, PidBucket>(); // DxgKrnl:184 (DX/Vulkan)
+    private static readonly Dictionary<uint, PidBucket> _dxgk182Buckets = new Dictionary<uint, PidBucket>(); // DxgKrnl:182 (OpenGL/Minecraft)
     private static readonly Dictionary<uint, string> _pidNameCache = new Dictionary<uint, string>();
 
     private static ulong _prevDwmFrame;
@@ -247,15 +256,10 @@ public static class FpsEtwEngine
     private static double _dwmLastFps;
     private static double _dwmHz = 60;
 
-    static FpsEtwEngine()
-    {
-        if (QueryPerformanceFrequency(out long freq) && freq > 0)
-            QpcToMs = 1000.0 / freq;
-        else
-            QpcToMs = 1.0 / 10000.0;
-    }
+    static FpsEtwEngine() { }
 
     public static bool IsRunning => _running;
+    public static long TotalPresentEventsReceived => Interlocked.Read(ref _totalPresentEvents);
 
     public static void Start()
     {
@@ -265,8 +269,10 @@ public static class FpsEtwEngine
             _running = true;
             _etwActive = false;
             _dxgKrnlEnabled = false;
-            _dxgiStamps.Clear(); _dxgiFrameMs.Clear(); _dxgiLastQpc.Clear();
-            _dxgkStamps.Clear(); _dxgkFrameMs.Clear(); _dxgkLastQpc.Clear();
+            Interlocked.Exchange(ref _totalPresentEvents, 0);
+            _dxgiBuckets.Clear();
+            _dxgk184Buckets.Clear();
+            _dxgk182Buckets.Clear();
         }
         TryStartEtwSession();
     }
@@ -274,22 +280,26 @@ public static class FpsEtwEngine
     public static void Stop()
     {
         ulong sHandle, oHandle;
+        IntPtr namePtr;
         lock (_lock)
         {
             if (!_running) return;
             _running = false;
             sHandle = _sessionHandle;
             oHandle = _openTraceHandle;
+            namePtr = _loggerNamePtr;
             _sessionHandle = 0;
             _openTraceHandle = 0;
+            _loggerNamePtr = IntPtr.Zero;
             _etwActive = false;
             _dxgKrnlEnabled = false;
         }
 
         try { if (oHandle != 0 && oHandle != ulong.MaxValue) CloseTrace(oHandle); } catch { }
         StopSessionByName(sHandle);
-        try { _etwThread?.Join(400); } catch { }
+        try { _etwThread?.Join(500); } catch { }
         _etwThread = null;
+        try { if (namePtr != IntPtr.Zero) Marshal.FreeHGlobal(namePtr); } catch { }
     }
 
     private static IntPtr AllocTraceProperties(out int size)
@@ -344,10 +354,11 @@ public static class FpsEtwEngine
             Guid d3d9 = D3d9Provider;
             Guid dxgk = DxgKrnlProvider;
 
-            uint rc1 = EnableTraceEx2(hSession, ref dxgi, EVENT_CONTROL_CODE_ENABLE_PROVIDER, 4, 0, 0, 0, IntPtr.Zero);
-            EnableTraceEx2(hSession, ref d3d9, EVENT_CONTROL_CODE_ENABLE_PROVIDER, 4, 0, 0, 0, IntPtr.Zero);
-            // Enable DxgKrnl Base/Present keyword (0x1) so OpenGL & Vulkan games (Minecraft, CS2 Vulkan) are also tracked!
-            uint rcK = EnableTraceEx2(hSession, ref dxgk, EVENT_CONTROL_CODE_ENABLE_PROVIDER, 4, 0x1, 0, 0, IntPtr.Zero);
+            // DXGI keyword 0x2 = Present events only (zero spam!)
+            uint rc1 = EnableTraceEx2(hSession, ref dxgi, EVENT_CONTROL_CODE_ENABLE_PROVIDER, 5, 0x2, 0, 0, IntPtr.Zero);
+            EnableTraceEx2(hSession, ref d3d9, EVENT_CONTROL_CODE_ENABLE_PROVIDER, 5, 0, 0, 0, IntPtr.Zero);
+            // DxgKrnl keyword 0x1 = captures Present_Start (184) & OpenGL PresentHistory (182)!
+            uint rcK = EnableTraceEx2(hSession, ref dxgk, EVENT_CONTROL_CODE_ENABLE_PROVIDER, 5, 0x1, 0, 0, IntPtr.Zero);
             _dxgKrnlEnabled = (rcK == 0);
 
             if (rc1 != 0 && rcK != 0)
@@ -359,20 +370,21 @@ public static class FpsEtwEngine
 
             _sessionHandle = hSession;
             _pinnedCallback = OnEventRecord;
+            _loggerNamePtr = Marshal.StringToHGlobalUni(SessionName);
 
-            var log = new EVENT_TRACE_LOGFILE
+            var log = new EVENT_TRACE_LOGFILEW_X64
             {
-                LoggerName = SessionName,
+                LoggerName = _loggerNamePtr,
                 ProcessTraceMode = PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD,
-                CurrentEventPad = new byte[80],
-                LogfileHeaderPad = new byte[176],
-                EventRecordCallback = _pinnedCallback
+                EventRecordCallbackPtr = Marshal.GetFunctionPointerForDelegate(_pinnedCallback)
             };
 
-            ulong hTrace = OpenTrace(ref log);
+            ulong hTrace = OpenTraceW(ref log);
             if (hTrace == ulong.MaxValue || hTrace == 0)
             {
                 ControlTrace(hSession, SessionName, p, EVENT_TRACE_CONTROL_STOP);
+                Marshal.FreeHGlobal(_loggerNamePtr);
+                _loggerNamePtr = IntPtr.Zero;
                 _sessionHandle = 0;
                 _etwActive = false;
                 return;
@@ -399,53 +411,55 @@ public static class FpsEtwEngine
         }
     }
 
-    private static void RecordStamp(Dictionary<uint, Queue<long>> stamps, Dictionary<uint, List<double>> frames, Dictionary<uint, long> lastQpc, uint pid, long qpc)
+    private static void RecordToBucket(Dictionary<uint, PidBucket> map, uint pid, long ftTicks)
     {
-        if (!stamps.TryGetValue(pid, out var q))
+        if (!map.TryGetValue(pid, out var b))
         {
-            q = new Queue<long>(256);
-            stamps[pid] = q;
+            b = new PidBucket();
+            map[pid] = b;
         }
-        q.Enqueue(qpc);
-        while (q.Count > 2400) q.Dequeue();
+        b.Stamps.Enqueue(ftTicks);
+        while (b.Stamps.Count > 2400) b.Stamps.Dequeue();
 
-        if (lastQpc.TryGetValue(pid, out long prevQpc) && qpc > prevQpc)
+        if (b.LastQpc > 0 && ftTicks > b.LastQpc)
         {
-            double dtMs = (qpc - prevQpc) * QpcToMs;
+            double dtMs = (ftTicks - b.LastQpc) / FileTimeTicksPerMs;
             if (dtMs > 0.15 && dtMs < 500.0)
             {
-                if (!frames.TryGetValue(pid, out var list))
-                {
-                    list = new List<double>(160);
-                    frames[pid] = list;
-                }
-                list.Add(dtMs);
-                if (list.Count > 160) list.RemoveAt(0);
+                b.FrameMs.Add(dtMs);
+                if (b.FrameMs.Count > 160) b.FrameMs.RemoveAt(0);
             }
         }
-        lastQpc[pid] = qpc;
+        b.LastQpc = ftTicks;
     }
 
     private static void OnEventRecord(ref EVENT_RECORD rec)
     {
         if (!_running) return;
         uint pid = rec.EventHeader.ProcessId;
-        if (pid == 0 || pid == (uint)SelfPid) return;
+        if (pid == 0 || pid == 4 || pid == (uint)SelfPid) return;
 
         ushort id = rec.EventHeader.EventDescriptor.Id;
         Guid prov = rec.EventHeader.ProviderId;
+
+        int bucketKind = 0;
+        if ((prov == DxgiProvider && (id == 42 || id == 54)) || (prov == D3d9Provider && id == 1))
+            bucketKind = 1;
+        else if (prov == DxgKrnlProvider && id == 184)
+            bucketKind = 2;
+        else if (prov == DxgKrnlProvider && id == 182)
+            bucketKind = 3;
+        else
+            return;
+
+        Interlocked.Increment(ref _totalPresentEvents);
         long qpc = rec.EventHeader.TimeStamp;
-
-        bool isDxgi = (prov == DxgiProvider && (id == 42 || id == 54)) || (prov == D3d9Provider && id == 1);
-        // DxgKrnl Event ID 184 = Present_Start (covers OpenGL & Vulkan on Windows 10/11!)
-        bool isDxgk = (prov == DxgKrnlProvider && id == 184);
-
-        if (!isDxgi && !isDxgk) return;
 
         lock (_lock)
         {
-            if (isDxgi) RecordStamp(_dxgiStamps, _dxgiFrameMs, _dxgiLastQpc, pid, qpc);
-            else RecordStamp(_dxgkStamps, _dxgkFrameMs, _dxgkLastQpc, pid, qpc);
+            if (bucketKind == 1) RecordToBucket(_dxgiBuckets, pid, qpc);
+            else if (bucketKind == 2) RecordToBucket(_dxgk184Buckets, pid, qpc);
+            else RecordToBucket(_dxgk182Buckets, pid, qpc);
         }
     }
 
@@ -459,59 +473,50 @@ public static class FpsEtwEngine
         return avgWorstMs > 0 ? 1000.0 / avgWorstMs : 0;
     }
 
-    private static void PruneAndPick(
-        Dictionary<uint, Queue<long>> stamps,
-        Dictionary<uint, List<double>> frames,
-        Dictionary<uint, long> lastQpc,
-        uint fgPid, long nowQpc, long oneSecTicks, long staleTicks,
-        out uint bestPid, out int bestCount, out List<double> bestFrames)
+    private static void PruneBucketMap(Dictionary<uint, PidBucket> map, long nowQpc, long oneSecTicks, long staleTicks)
     {
-        bestPid = 0; bestCount = 0; bestFrames = null;
-        var toRemove = new List<uint>();
-
-        foreach (var kv in stamps)
+        var dead = new List<uint>();
+        foreach (var kv in map)
         {
-            var q = kv.Value;
+            var q = kv.Value.Stamps;
             while (q.Count > 0 && (nowQpc - q.Peek()) > oneSecTicks)
                 q.Dequeue();
 
-            if (q.Count == 0 && (!lastQpc.TryGetValue(kv.Key, out long lp) || (nowQpc - lp) > staleTicks))
-            {
-                toRemove.Add(kv.Key);
-                continue;
-            }
+            if (q.Count == 0 && (nowQpc - kv.Value.LastQpc) > staleTicks)
+                dead.Add(kv.Key);
+        }
+        foreach (var pid in dead)
+            map.Remove(pid);
+    }
 
-            if (q.Count < 2) continue;
+    private static bool TryExtractPid(Dictionary<uint, PidBucket> map, uint pid, out int count, out List<double> frames)
+    {
+        count = 0; frames = null;
+        if (pid != 0 && map.TryGetValue(pid, out var b) && b.Stamps.Count >= 2)
+        {
+            count = b.Stamps.Count;
+            frames = b.FrameMs.Count > 0 ? b.FrameMs.ToList() : null;
+            return true;
+        }
+        return false;
+    }
 
-            // Foreground window ALWAYS wins if actively presenting!
-            if (kv.Key == fgPid)
-            {
-                bestPid = kv.Key;
-                bestCount = q.Count;
-                break;
-            }
-
-            // Otherwise skip desktop shell noise so we don't confuse Windows Explorer/DWM with a game
+    private static void PickHighestNonNoise(Dictionary<uint, PidBucket> map, ref uint bestPid, ref int bestCount, ref List<double> bestFrames, ref string bestApi, string apiName)
+    {
+        foreach (var kv in map)
+        {
+            int c = kv.Value.Stamps.Count;
+            if (c < 2) continue;
             string pname = ResolveProcessNameUnlocked(kv.Key);
             if (ShellNoiseProcesses.Contains(pname)) continue;
-
-            if (q.Count > bestCount)
+            if (c > bestCount)
             {
                 bestPid = kv.Key;
-                bestCount = q.Count;
+                bestCount = c;
+                bestFrames = kv.Value.FrameMs.Count > 0 ? kv.Value.FrameMs.ToList() : null;
+                bestApi = apiName;
             }
         }
-
-        foreach (var dead in toRemove)
-        {
-            stamps.Remove(dead);
-            frames.Remove(dead);
-            lastQpc.Remove(dead);
-            _pidNameCache.Remove(dead);
-        }
-
-        if (bestPid != 0 && frames.TryGetValue(bestPid, out var fl) && fl.Count > 0)
-            bestFrames = fl.ToList();
     }
 
     public static FpsMetricsSnapshot ReadSnapshot(string targetMonitorSetting = "Auto")
@@ -535,42 +540,46 @@ public static class FpsEtwEngine
             MonitorRefreshHz = realHz,
             MonitorDeviceName = mon?.DeviceName ?? "",
             UsingEtw = _etwActive,
-            SourceMode = _etwActive ? (_dxgKrnlEnabled ? "ETW DXGI/DxgKrnl (PresentMon)" : "ETW DXGI (PresentMon)") : "Monitor / DWM"
+            TotalEtwEventsReceived = TotalPresentEventsReceived,
+            SourceMode = _etwActive ? "ETW PresentMon" : "Monitor / DWM"
         };
 
         if (_etwActive)
         {
-            long nowQpc = Stopwatch.GetTimestamp();
-            long oneSecTicks = (long)(1000.0 / QpcToMs);
-            long staleTicks = (long)(3000.0 / QpcToMs);
+            long nowFt = DateTime.UtcNow.ToFileTimeUtc();
+            long oneSecTicks = FileTimeTicksPerSec;
+            long staleTicks = FileTimeTicksPerSec * 3;
 
             uint chosenPid = 0;
             int chosenCount = 0;
             List<double> chosenFrames = null;
+            string chosenApi = "ETW DXGI";
 
             lock (_lock)
             {
-                PruneAndPick(_dxgiStamps, _dxgiFrameMs, _dxgiLastQpc, fgPid, nowQpc, oneSecTicks, staleTicks,
-                    out uint dxPid, out int dxCnt, out List<double> dxFr);
-                PruneAndPick(_dxgkStamps, _dxgkFrameMs, _dxgkLastQpc, fgPid, nowQpc, oneSecTicks, staleTicks,
-                    out uint dkPid, out int dkCnt, out List<double> dkFr);
+                PruneBucketMap(_dxgiBuckets, nowFt, oneSecTicks, staleTicks);
+                PruneBucketMap(_dxgk184Buckets, nowFt, oneSecTicks, staleTicks);
+                PruneBucketMap(_dxgk182Buckets, nowFt, oneSecTicks, staleTicks);
 
-                // Prefer DXGI/D3D9 for the foreground PID (cleaner), else DxgKrnl (Vulkan/OpenGL)!
-                if (dxPid == fgPid && dxCnt >= 2)
+                // Priority 1: Focused foreground game PID (check DXGI/D3D9 -> DxgKrnl 184 -> OpenGL/DxgKrnl 182)
+                if (fgPid != 0 && fgPid != (uint)SelfPid)
                 {
-                    chosenPid = dxPid; chosenCount = dxCnt; chosenFrames = dxFr;
+                    if (TryExtractPid(_dxgiBuckets, fgPid, out chosenCount, out chosenFrames))
+                    { chosenPid = fgPid; chosenApi = "ETW DXGI (DX11/12)"; }
+                    else if (TryExtractPid(_dxgk184Buckets, fgPid, out chosenCount, out chosenFrames))
+                    { chosenPid = fgPid; chosenApi = "ETW DxgKrnl (Vulkan/DX)"; }
+                    else if (TryExtractPid(_dxgk182Buckets, fgPid, out chosenCount, out chosenFrames))
+                    { chosenPid = fgPid; chosenApi = "ETW OpenGL (DxgKrnl)"; }
                 }
-                else if (dkPid == fgPid && dkCnt >= 2)
+
+                // Priority 2: If foreground window isn't rendering (e.g., Ignite Pro itself or Alt-Tabbed), pick the most active non-shell renderer
+                if (chosenPid == 0)
                 {
-                    chosenPid = dkPid; chosenCount = dkCnt; chosenFrames = dkFr;
-                }
-                else if (dxPid != 0 && dxCnt >= dkCnt)
-                {
-                    chosenPid = dxPid; chosenCount = dxCnt; chosenFrames = dxFr;
-                }
-                else if (dkPid != 0)
-                {
-                    chosenPid = dkPid; chosenCount = dkCnt; chosenFrames = dkFr;
+                    PickHighestNonNoise(_dxgiBuckets, ref chosenPid, ref chosenCount, ref chosenFrames, ref chosenApi, "ETW DXGI");
+                    if (chosenPid == 0)
+                        PickHighestNonNoise(_dxgk184Buckets, ref chosenPid, ref chosenCount, ref chosenFrames, ref chosenApi, "ETW DxgKrnl");
+                    if (chosenPid == 0)
+                        PickHighestNonNoise(_dxgk182Buckets, ref chosenPid, ref chosenCount, ref chosenFrames, ref chosenApi, "ETW OpenGL");
                 }
             }
 
@@ -579,6 +588,7 @@ public static class FpsEtwEngine
                 string procName = ResolveProcessName(chosenPid);
                 snap.TrackedPid = (int)chosenPid;
                 snap.TrackedProcessName = procName;
+                snap.SourceMode = chosenApi;
                 snap.IsForegroundGameActive = (chosenPid == fgPid) && !ShellNoiseProcesses.Contains(procName);
                 snap.Fps = chosenCount;
                 if (chosenFrames != null && chosenFrames.Count > 0)
@@ -589,7 +599,7 @@ public static class FpsEtwEngine
                     if (snap.FrameTimeMs > 0.2)
                     {
                         double fromFt = 1000.0 / snap.FrameTimeMs;
-                        if (Math.Abs(fromFt - snap.Fps) < Math.Max(18, snap.Fps * 0.35))
+                        if (Math.Abs(fromFt - snap.Fps) < Math.Max(20, snap.Fps * 0.35))
                             snap.Fps = fromFt;
                     }
                     snap.OnePercentLowFps = ComputeOnePercentLow(chosenFrames);
@@ -603,11 +613,11 @@ public static class FpsEtwEngine
             }
         }
 
-        // Idle desktop fallback: report real active monitor Hz (never fake 60 Hz!)
-        snap.Fps = _dwmLastFps > 1 ? Math.Min(realHz, _dwmLastFps) : 0;
-        snap.FrameTimeMs = snap.Fps > 0.5 ? 1000.0 / snap.Fps : (realHz > 0 ? 1000.0 / realHz : 0);
-        snap.OnePercentLowFps = snap.Fps;
-        snap.TrackedProcessName = $"Desktop ({realHz:0} Hz)";
+        // Idle (no active game presenting frames): honestly show 0 FPS (never pretend monitor Hz is game FPS!)
+        snap.Fps = 0;
+        snap.FrameTimeMs = 0;
+        snap.OnePercentLowFps = 0;
+        snap.TrackedProcessName = "Aguardando jogo";
         return snap;
     }
 

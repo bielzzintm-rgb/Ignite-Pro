@@ -115,9 +115,9 @@ public partial class MainWindow
                     return string.IsNullOrWhiteSpace(f.TrackedProcessName)
                         ? $"{f.Fps:0} FPS ({f.SourceMode})"
                         : $"{f.Fps:0} FPS • {f.TrackedProcessName} ({f.SourceMode})";
-                return $"{realHz:0} Hz (Monitor real • aguardando jogo)";
-            case "fps_1low": return f.OnePercentLowFps > 0.5 ? $"{f.OnePercentLowFps:0} FPS" : $"Pronto ({realHz:0} Hz)";
-            case "frametime": return f.FrameTimeMs > 0.05 ? $"{f.FrameTimeMs:0.0} ms" : $"{(1000.0 / Math.Max(1, realHz)):0.0} ms";
+                return "0 FPS (aguardando jogo 3D)";
+            case "fps_1low": return f.OnePercentLowFps > 0.5 ? $"{f.OnePercentLowFps:0} FPS" : "0 FPS (aguardando jogo)";
+            case "frametime": return f.FrameTimeMs > 0.05 ? $"{f.FrameTimeMs:0.0} ms" : "0,0 ms";
             case "frametime_graph": return "Curva ao vivo (48 quadros)";
             case "gpu_usage": return double.IsNaN(s.GpuUsagePercent) ? "—" : $"{s.GpuUsagePercent:0}%";
             case "gpu_temp": return double.IsNaN(s.GpuTempCelsius) ? "Indisponível" : $"{s.GpuTempCelsius:0} °C";
