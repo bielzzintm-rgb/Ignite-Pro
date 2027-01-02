@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
@@ -8,24 +9,39 @@ using System.Windows.Media;
 public partial class MainWindow
 {
     // =========================================================================
-    // MONITORAMENTO: OVERLAY OSD PRO (ESTILO MSI AFTERBURNER / RTSS)
+    // MONITORAMENTO: OVERLAY OSD PRO v2 (ESTILO MSI AFTERBURNER / RTSS)
     // =========================================================================
     private OverlayOsdConfig _overlayCfg;
     private OverlayOsdWindow _overlayWin;
     private bool _overlayDragMode;
-    private FpsMetricsSnapshot _lastFpsSnap = new FpsMetricsSnapshot { MonitorRefreshHz = 60, SourceMode = "Pronto" };
+    private FpsMetricsSnapshot _lastFpsSnap;
     private Border _overlayPreviewHost;
+    private readonly Dictionary<string, TextBlock> _overlayTableCells = new Dictionary<string, TextBlock>(StringComparer.OrdinalIgnoreCase);
 
     private void EnsureOverlayConfigLoaded()
     {
         if (_overlayCfg == null)
             _overlayCfg = OverlayOsdConfig.Load();
+        if (_lastFpsSnap == null)
+        {
+            var primary = DisplayMonitorHelper.GetPrimaryMonitor();
+            _lastFpsSnap = new FpsMetricsSnapshot
+            {
+                MonitorRefreshHz = primary.RefreshHz,
+                MonitorDeviceName = primary.DeviceName,
+                TrackedProcessName = $"Desktop ({primary.RefreshHz} Hz)",
+                SourceMode = "Pronto"
+            };
+        }
     }
 
     private void SetOverlayActive(bool enable)
     {
         EnsureOverlayConfigLoaded();
         _overlayCfg.Enabled = enable;
+
+        // Speed up telemetry polling to 1s while Overlay is active (smooth Afterburner updates!), back to 3s when off
+        _timer.Interval = enable ? TimeSpan.FromSeconds(1) : TimeSpan.FromSeconds(3);
 
         if (enable)
         {
@@ -42,9 +58,10 @@ public partial class MainWindow
                 };
             }
             _overlayWin.SetDragMode(_overlayDragMode);
-            _lastFpsSnap = FpsEtwEngine.ReadSnapshot();
+            _lastFpsSnap = FpsEtwEngine.ReadSnapshot(_overlayCfg.TargetMonitor);
             _overlayWin.UpdateConfigAndRender(_overlayCfg, _snap, _lastFpsSnap);
             if (!_overlayWin.IsVisible) _overlayWin.Show();
+            _overlayWin.EnsureTopmostNow();
             _overlayTimer.Start();
         }
         else
@@ -52,6 +69,7 @@ public partial class MainWindow
             _overlayDragMode = false;
             _overlayTimer.Stop();
             try { _overlayWin?.Hide(); } catch { }
+            try { RtssSharedMemoryBridge.ReleaseOsd(); } catch { }
             FpsEtwEngine.Stop();
         }
 
@@ -64,10 +82,22 @@ public partial class MainWindow
         if (_overlayCfg == null || !_overlayCfg.Enabled) return;
         try
         {
-            _lastFpsSnap = FpsEtwEngine.ReadSnapshot();
+            _lastFpsSnap = FpsEtwEngine.ReadSnapshot(_overlayCfg.TargetMonitor);
             _overlayWin?.UpdateConfigAndRender(_overlayCfg, _snap, _lastFpsSnap);
-            if (_page == AppPage.OverlayOsd && _overlayPreviewHost != null)
-                _overlayPreviewHost.Child = OverlayOsdWindow.BuildOsdVisual(_overlayCfg, _snap, _lastFpsSnap, _overlayDragMode);
+
+            if (_overlayCfg.RtssMirrorEnabled && RtssSharedMemoryBridge.IsRtssRunning())
+            {
+                string rtssTxt = OverlayOsdWindow.BuildRtssFormattedText(_overlayCfg, _snap, _lastFpsSnap);
+                RtssSharedMemoryBridge.UpdateOsd(rtssTxt);
+            }
+
+            if (_page == AppPage.OverlayOsd)
+            {
+                if (_overlayPreviewHost != null)
+                    _overlayPreviewHost.Child = OverlayOsdWindow.BuildOsdVisual(_overlayCfg, _snap, _lastFpsSnap, _overlayDragMode);
+                foreach (var kv in _overlayTableCells)
+                    kv.Value.Text = ReadLiveMetricValueForTable(kv.Key);
+            }
         }
         catch { }
     }
@@ -75,18 +105,25 @@ public partial class MainWindow
     private string ReadLiveMetricValueForTable(string metricId)
     {
         var s = _snap ?? new TelemetrySnapshot();
-        var f = _lastFpsSnap ?? new FpsMetricsSnapshot();
+        var f = _lastFpsSnap ?? new FpsMetricsSnapshot { MonitorRefreshHz = DisplayMonitorHelper.GetPrimaryMonitor().RefreshHz };
+        double realHz = f.MonitorRefreshHz > 1 ? f.MonitorRefreshHz : DisplayMonitorHelper.GetPrimaryMonitor().RefreshHz;
+
         switch (metricId)
         {
-            case "fps": return f.Fps > 0.5 ? $"{f.Fps:0} FPS ({f.SourceMode})" : $"{(f.MonitorRefreshHz > 0 ? f.MonitorRefreshHz : 60):0} Hz (aguardando jogo)";
-            case "fps_1low": return f.OnePercentLowFps > 0.5 ? $"{f.OnePercentLowFps:0} FPS" : "Ativo durante jogo";
-            case "frametime": return f.FrameTimeMs > 0.05 ? $"{f.FrameTimeMs:0.0} ms" : "— ms";
+            case "fps":
+                if (f.Fps > 0.5)
+                    return string.IsNullOrWhiteSpace(f.TrackedProcessName)
+                        ? $"{f.Fps:0} FPS ({f.SourceMode})"
+                        : $"{f.Fps:0} FPS • {f.TrackedProcessName} ({f.SourceMode})";
+                return $"{realHz:0} Hz (Monitor real • aguardando jogo)";
+            case "fps_1low": return f.OnePercentLowFps > 0.5 ? $"{f.OnePercentLowFps:0} FPS" : $"Pronto ({realHz:0} Hz)";
+            case "frametime": return f.FrameTimeMs > 0.05 ? $"{f.FrameTimeMs:0.0} ms" : $"{(1000.0 / Math.Max(1, realHz)):0.0} ms";
             case "frametime_graph": return "Curva ao vivo (48 quadros)";
             case "gpu_usage": return double.IsNaN(s.GpuUsagePercent) ? "—" : $"{s.GpuUsagePercent:0}%";
             case "gpu_temp": return double.IsNaN(s.GpuTempCelsius) ? "Indisponível" : $"{s.GpuTempCelsius:0} °C";
             case "gpu_vram": return (!double.IsNaN(s.GpuVramUsedGb) && !double.IsNaN(s.GpuVramTotalGb)) ? $"{s.GpuVramUsedGb:0.0} / {s.GpuVramTotalGb:0.0} GB" : "—";
             case "gpu_power": return $"{(double.IsNaN(s.GpuPowerWatts) ? "—" : s.GpuPowerWatts.ToString("0") + " W")} • {s.GpuName}";
-            case "cpu_usage": return double.IsNaN(s.CpuUsagePercent) ? "—" : $"{s.CpuUsagePercent:0}%";
+            case "cpu_usage": return double.IsNaN(s.CpuUsagePercent) ? "—" : $"{s.CpuUsagePercent:0}% (Real Win32)";
             case "cpu_clock": return (!double.IsNaN(s.CpuLiveClockMhz) && s.CpuLiveClockMhz > 0) ? $"{s.CpuLiveClockMhz / 1000.0:0.00} GHz" : "—";
             case "cpu_cores": return $"{Math.Max(1, s.PhysicalCores)} Núcleos / {Math.Max(1, s.LogicalProcessors)} Threads";
             case "cpu_model": return s.CpuName;
@@ -104,8 +141,17 @@ public partial class MainWindow
     private void BuildOverlayOsdPage()
     {
         EnsureOverlayConfigLoaded();
+        _overlayTableCells.Clear();
         var cfg = _overlayCfg;
         bool active = cfg.Enabled;
+        var monitors = DisplayMonitorHelper.GetAllMonitors();
+        var activeMon = DisplayMonitorHelper.ResolveTargetMonitor(cfg.TargetMonitor, IntPtr.Zero);
+        if (!active && string.IsNullOrEmpty(_captureDir))
+        {
+            _lastFpsSnap.MonitorRefreshHz = activeMon.RefreshHz;
+            _lastFpsSnap.MonitorDeviceName = activeMon.DeviceName;
+        }
+        bool rtssOnline = RtssSharedMemoryBridge.IsRtssRunning();
 
         var hdrBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         if (active)
@@ -127,30 +173,60 @@ public partial class MainWindow
 
         _body.Children.Add(MakePageHeader(
             "Ignite Pro / Monitoramento / Overlay (OSD)",
-            "Overlay OSD — FPS & Hardware (Estilo Afterburner)",
-            "Exiba FPS, 1% Low, Frame Time, GPU, CPU, núcleos, memória RAM e Ping sobre a tela — 100% sem injeção de DLL (seguro com Riot Vanguard). Atalho rápido: Alt + F10.",
+            "Overlay OSD v2 — FPS & Hardware sobre Jogos (Estilo Afterburner)",
+            $"Monitoramento real via ETW DXGI/DxgKrnl + WinEventHook Topmost v2 + Ponte RTSS. Atalhos: Alt+F10 (Overlay) • Alt+F11 (Jogo Sem Bordas). Monitor atual: {activeMon.RefreshHz} Hz.",
             hdrBtns));
 
         // 1. Top Split: Visual Settings (Left) + Live Preview Stage (Right)
-        var topSplit = MakeResponsiveSplitGrid(55, 45);
+        var topSplit = MakeResponsiveSplitGrid(56, 44);
         topSplit.Margin = new Thickness(0, 0, 0, 12);
 
-        // Left Card: Appearance, Position, Layout, Colors, Font Size, Opacity
+        // Left Card: Appearance, Monitor Target, Position, Layout, Colors, Font Size, Opacity
         var optSp = new StackPanel();
         var optHead = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 8) };
-        optHead.Children.Add(new TextBlock { Text = "Aparência & Posicionamento do Overlay", Foreground = _pal.TextPrimary, FontSize = 14, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 8, 2) });
-        optHead.Children.Add(MakeBadge(active ? (_lastFpsSnap.UsingEtw ? "● ATIVO • ETW PresentMon" : "● ATIVO • DWM") : "Desativado • Alt+F10", accentStyle: active));
+        optHead.Children.Add(new TextBlock { Text = "Aparência, Monitor & Sobreposição", Foreground = _pal.TextPrimary, FontSize = 14, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 8, 2) });
+        optHead.Children.Add(MakeBadge(active ? "● ATIVO • Topmost v2" : "Desativado • Alt+F10", accentStyle: active));
+        optHead.Children.Add(new Border { Width = 6 });
+        optHead.Children.Add(MakeBadge(rtssOnline ? "● RTSS Conectado (Tela Cheia Exclusiva)" : "Modo Nativo (Sem Bordas / Flip Model)", accentStyle: rtssOnline));
         optSp.Children.Add(optHead);
 
         void ApplyLiveAndSave()
         {
             OverlayOsdConfig.Save(cfg);
-            if (cfg.Enabled) _overlayWin?.UpdateConfigAndRender(cfg, _snap, _lastFpsSnap);
-            if (_overlayPreviewHost != null) _overlayPreviewHost.Child = OverlayOsdWindow.BuildOsdVisual(cfg, _snap, _lastFpsSnap, _overlayDragMode);
+            if (!cfg.Enabled && string.IsNullOrEmpty(_captureDir))
+            {
+                var m = DisplayMonitorHelper.ResolveTargetMonitor(cfg.TargetMonitor, IntPtr.Zero);
+                _lastFpsSnap.MonitorRefreshHz = m.RefreshHz;
+            }
+            if (cfg.Enabled)
+            {
+                _overlayWin?.UpdateConfigAndRender(cfg, _snap, _lastFpsSnap);
+                _overlayWin?.EnsureTopmostNow();
+            }
+            if (_overlayPreviewHost != null)
+                _overlayPreviewHost.Child = OverlayOsdWindow.BuildOsdVisual(cfg, _snap, _lastFpsSnap, _overlayDragMode);
         }
 
+        // Monitor Target Selector (real detected monitors + real Hz!)
+        var monRow = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 8) };
+        monRow.Children.Add(new TextBlock { Text = "Monitor: ", Foreground = _pal.TextMuted, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 4) });
+        var monChoices = new List<(string id, string lbl)> { ("Auto", "Seguir Jogo (Auto)") };
+        foreach (var m in monitors)
+            monChoices.Add((m.DeviceName, $"M{m.Index}{(m.IsPrimary ? " Princ." : "")} ({m.RefreshHz} Hz)"));
+        foreach (var mc in monChoices)
+        {
+            string mid = mc.id, mlbl = mc.lbl;
+            bool cur = string.Equals(cfg.TargetMonitor ?? "Auto", mid, StringComparison.OrdinalIgnoreCase);
+            UIElement b = cur
+                ? MakePrimaryButton(null, mlbl, () => { }, capsule: true, height: 25, fontSize: 10.5)
+                : MakeSecondaryButton(mlbl, () => { cfg.TargetMonitor = mid; ApplyLiveAndSave(); BuildShellAndDraw(preserveScroll: true); }, 25, 10.5);
+            if (b is FrameworkElement fe) fe.Margin = new Thickness(0, 0, 5, 4);
+            monRow.Children.Add(b);
+        }
+        optSp.Children.Add(monRow);
+
         // Position Presets
-        var posRow = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 8) };
+        var posRow = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
         posRow.Children.Add(new TextBlock { Text = "Posição: ", Foreground = _pal.TextMuted, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 4) });
         foreach (var p in new[] { ("TopLeft", "Sup. Esq."), ("TopRight", "Sup. Dir."), ("BottomLeft", "Inf. Esq."), ("BottomRight", "Inf. Dir.") })
         {
@@ -179,7 +255,7 @@ public partial class MainWindow
         }
         optSp.Children.Add(styleRow);
 
-        var colorRow = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
+        var colorRow = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
         colorRow.Children.Add(new TextBlock { Text = "Cores: ", Foreground = _pal.TextMuted, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 4) });
         foreach (var c in new[] { ("Afterburner", "Afterburner Laranja"), ("Ignite", "Ignite Carmesim"), ("NeonGreen", "Verde Neon"), ("CleanWhite", "Branco Limpo") })
         {
@@ -195,7 +271,7 @@ public partial class MainWindow
 
         // Font Size & Opacity Sliders
         var slGrid = MakeResponsiveUniformGrid(2, 2, 1);
-        slGrid.Margin = new Thickness(-4, 0, -4, 8);
+        slGrid.Margin = new Thickness(-4, 0, -4, 6);
 
         var fSp = new StackPanel();
         var fVal = new TextBlock { Text = $"Tamanho da Fonte: {cfg.FontSize} pt", Foreground = _pal.TextSecondary, FontSize = 11, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) };
@@ -212,8 +288,8 @@ public partial class MainWindow
         slGrid.Children.Add(new Border { Background = _pal.SubSurfaceBg, BorderBrush = _pal.Border, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(9, 7, 9, 7), Margin = new Thickness(4), Child = oSp });
         optSp.Children.Add(slGrid);
 
-        // Start with Ignite Pro toggle
-        var startRow = new Grid { Margin = new Thickness(2, 2, 2, 0) };
+        // Start with app + RTSS Hybrid Bridge toggles
+        var startRow = new Grid { Margin = new Thickness(2, 2, 2, 4) };
         startRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         startRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         startRow.Children.Add(new TextBlock { Text = "Iniciar Overlay automaticamente ao abrir o Ignite Pro", Foreground = _pal.TextSecondary, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
@@ -222,9 +298,30 @@ public partial class MainWindow
         startRow.Children.Add(stSw);
         optSp.Children.Add(startRow);
 
+        var rtssRow = new Grid { Margin = new Thickness(2, 2, 2, 0) };
+        rtssRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        rtssRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        rtssRow.Children.Add(new TextBlock
+        {
+            Text = "Espelhar via RTSS Shared Memory (se o RivaTuner estiver aberto — sobrepõe até Tela Cheia Exclusiva)",
+            Foreground = _pal.TextSecondary,
+            FontSize = 11,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap
+        });
+        var rtssSw = Gauges.CreateToggleSwitch(_pal, cfg.RtssMirrorEnabled, on =>
+        {
+            cfg.RtssMirrorEnabled = on;
+            OverlayOsdConfig.Save(cfg);
+            if (!on) RtssSharedMemoryBridge.ReleaseOsd();
+        }, "Espelhar via RTSS");
+        Grid.SetColumn(rtssSw, 1);
+        rtssRow.Children.Add(rtssSw);
+        optSp.Children.Add(rtssRow);
+
         PlaceInResponsiveSplit(topSplit, MakeCard(optSp, new Thickness(14, 12, 14, 12)), 0);
 
-        // Right Card: Live Visual Preview Stage
+        // Right Card: Live Visual Preview Stage + Game Overlay Guide
         var prevSp = new StackPanel();
         prevSp.Children.Add(new TextBlock { Text = "Prévia ao Vivo do Overlay (OSD)", Foreground = _pal.TextPrimary, FontSize = 14, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 6) });
         prevSp.Children.Add(new TextBlock { Text = "Atualiza na hora conforme você marca ou desmarca itens na tabela abaixo.", Foreground = _pal.TextMuted, FontSize = 11, Margin = new Thickness(0, 0, 0, 8), TextWrapping = TextWrapping.Wrap });
@@ -247,10 +344,30 @@ public partial class MainWindow
         };
         prevSp.Children.Add(stage);
 
+        var compatBtns = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
+        var bdlBtn = MakeSecondaryButton("Forçar Jogo Sem Bordas (Alt+F11)", () =>
+        {
+            var r = OverlayOsdWindow.ForceForegroundGameBorderless();
+            Notify(r.message, r.ok ? "Overlay — Jogo Ajustado" : "Overlay — Alt + F11");
+        }, 28, 11);
+        bdlBtn.Margin = new Thickness(0, 0, 6, 4);
+        compatBtns.Children.Add(bdlBtn);
+
+        if (!rtssOnline)
+        {
+            var rtssLink = MakeSecondaryButton("Opcional: Baixar RTSS (Tela Cheia Exclusiva)", () =>
+            {
+                try { Process.Start(new ProcessStartInfo("https://www.guru3d.com/download/rtss-rivatuner-statistics-server-download/") { UseShellExecute = true }); } catch { }
+            }, 28, 11);
+            rtssLink.Margin = new Thickness(0, 0, 0, 4);
+            compatBtns.Children.Add(rtssLink);
+        }
+        prevSp.Children.Add(compatBtns);
+
         var noteBox = MakeVisualGuideBox(
-            "100% seguro com Riot Vanguard / EAC / BattlEye (zero injeção de DLL). Para aparecer sobre o Valorant/CS2, use o jogo em 'Janela Sem Bordas' (no Windows 11 Flip Model tem a mesma latência da tela cheia). Pressione Alt + F10 a qualquer momento para ligar/ocultar.",
+            "Como sobrepor qualquer jogo (100% seguro com Riot Vanguard): O Overlay v2 usa WinEventHook + HWND_TOPMOST e segue automaticamente o monitor do jogo em 'Janela em Tela Cheia / Sem Bordas' (mesma latência de tela cheia no Win 11 Flip Model; pressione Alt+F11 dentro do jogo se precisar). Para Tela Cheia Exclusiva DX11 legada, basta deixar o RTSS aberto que o Ignite Pro espelha suas métricas automaticamente nele!",
             false, forceMandatory: true);
-        if (noteBox is FrameworkElement nfe) nfe.Margin = new Thickness(0, 8, 0, 0);
+        if (noteBox is FrameworkElement nfe) nfe.Margin = new Thickness(0, 6, 0, 0);
         prevSp.Children.Add(noteBox);
 
         PlaceInResponsiveSplit(topSplit, MakeCard(prevSp, new Thickness(14, 12, 14, 12)), 1);
@@ -273,7 +390,7 @@ public partial class MainWindow
         thLeft.Children.Add(tblTitleTb);
         thLeft.Children.Add(new TextBlock
         {
-            Text = "Escolha exatamente o que aparece ou fica oculto na tela (FPS, GPU, CPU, núcleos, RAM total/uso, Ping, Disco, Hora).",
+            Text = "Escolha exatamente o que aparece ou fica oculto na tela (FPS, GPU, CPU real Win32, núcleos, RAM total/uso, Ping, Disco, Hora).",
             Foreground = _pal.TextMuted,
             FontSize = 11.5,
             TextWrapping = TextWrapping.Wrap
@@ -385,6 +502,7 @@ public partial class MainWindow
                 Margin = new Thickness(6, 0, 6, 0),
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
+            _overlayTableCells[mid] = valTb;
             Grid.SetColumn(valTb, 3);
             rGrid.Children.Add(valTb);
 

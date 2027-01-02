@@ -20,10 +20,10 @@ using Forms = System.Windows.Forms;
 using static Engine;
 using static Rules;
 
-[assembly: System.Reflection.AssemblyVersion("9.3.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("9.3.0.0")]
+[assembly: System.Reflection.AssemblyVersion("9.4.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("9.4.0.0")]
 [assembly: System.Reflection.AssemblyProduct("Ignite Pro")]
-[assembly: System.Reflection.AssemblyTitle("Ignite Pro 9.3 (v9.3.0.0)")]
+[assembly: System.Reflection.AssemblyTitle("Ignite Pro 9.4 (v9.4.0.0)")]
 [assembly: System.Reflection.AssemblyCompany("Ignite Pro Open Source Project")]
 [assembly: System.Reflection.AssemblyDescription("Otimizador de desempenho, telemetria e central gamer open-source para Windows 10/11 (x64)")]
 [assembly: System.Reflection.AssemblyCopyright("Copyright (c) Ignite Pro Contributors (MIT License)")]
@@ -290,8 +290,10 @@ public partial class MainWindow : Window
     private const int WM_GETMINMAXINFO = 0x0024;
     private const int WM_HOTKEY = 0x0312;
     private const int HOTKEY_OVERLAY_ID = 9301;
+    private const int HOTKEY_BORDERLESS_ID = 9302;
     private const uint MOD_ALT = 0x0001;
     private const uint VK_F10 = 0x79;
+    private const uint VK_F11 = 0x7A;
     private const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
 
     [DllImport("user32.dll", SetLastError = true)]
@@ -337,6 +339,13 @@ public partial class MainWindow : Window
         {
             EnsureOverlayConfigLoaded();
             SetOverlayActive(!_overlayCfg.Enabled);
+            handled = true;
+            return IntPtr.Zero;
+        }
+        if (msg == WM_HOTKEY && wParam.ToInt32() == HOTKEY_BORDERLESS_ID)
+        {
+            OverlayOsdWindow.ForceForegroundGameBorderless();
+            _overlayWin?.EnsureTopmostNow();
             handled = true;
             return IntPtr.Zero;
         }
@@ -426,7 +435,7 @@ public partial class MainWindow : Window
     public MainWindow(string captureDir = null)
     {
         _captureDir = captureDir;
-        Title = "Ignite Pro 9.3 — PC System Optimizer";
+        Title = "Ignite Pro 9.4 — PC System Optimizer";
         var wa = SystemParameters.WorkArea;
         Width = string.IsNullOrEmpty(_captureDir) ? Math.Min(1260, Math.Max(780, Math.Floor(wa.Width * 0.92))) : 1260;
         Height = string.IsNullOrEmpty(_captureDir) ? Math.Min(736, Math.Max(560, Math.Floor(wa.Height * 0.92))) : 736;
@@ -481,10 +490,15 @@ public partial class MainWindow : Window
             try
             {
                 var hwnd = new WindowInteropHelper(this).Handle;
-                if (hwnd != IntPtr.Zero) UnregisterHotKey(hwnd, HOTKEY_OVERLAY_ID);
+                if (hwnd != IntPtr.Zero)
+                {
+                    UnregisterHotKey(hwnd, HOTKEY_OVERLAY_ID);
+                    UnregisterHotKey(hwnd, HOTKEY_BORDERLESS_ID);
+                }
             }
             catch { }
             try { _overlayWin?.Close(); } catch { }
+            try { RtssSharedMemoryBridge.ReleaseOsd(); } catch { }
             try { FpsEtwEngine.Stop(); } catch { }
             try { IslcTimerEngine.StopMonitor(); } catch { }
             try { _tray?.Dispose(); } catch { }
@@ -520,7 +534,10 @@ public partial class MainWindow : Window
                 int pref = 2; // DWMWCP_ROUND
                 DwmSetWindowAttribute(hwnd, 33, ref pref, sizeof(int));
                 if (string.IsNullOrEmpty(_captureDir))
+                {
                     RegisterHotKey(hwnd, HOTKEY_OVERLAY_ID, MOD_ALT, VK_F10);
+                    RegisterHotKey(hwnd, HOTKEY_BORDERLESS_ID, MOD_ALT, VK_F11);
+                }
             }
             catch { }
         };
@@ -800,7 +817,7 @@ public partial class MainWindow : Window
         string titleSuffix = Engine.GamerModeActive
             ? (IsUltraCompactViewport ? "" : " (Modo Gamer)")
             : (_theme == AppTheme.Gamer && !IsUltraCompactViewport ? " (Gamer)" : "");
-        string titleBase = IsCompactViewport ? "Ignite Pro 9.3" : "Ignite Pro 9.3 — PC System Optimizer";
+        string titleBase = IsCompactViewport ? "Ignite Pro 9.4" : "Ignite Pro 9.4 — PC System Optimizer";
         _titleBarText = new TextBlock
         {
             Text = titleBase + titleSuffix,
@@ -1803,18 +1820,22 @@ public partial class MainWindow : Window
             SaveVisualPng(Path.Combine(outDir, sh.file));
         }
 
-        // Capture v9.3 Overlay OSD Pro tab (with live preview + full Afterburner metric table!)
+        // Capture v9.4 Overlay OSD Pro v2 tab (real detected monitor Hz + WinEventHook Topmost v2 + RTSS Bridge!)
         _theme = AppTheme.Dark;
         _page = AppPage.OverlayOsd;
+        var capMon = DisplayMonitorHelper.GetPrimaryMonitor();
         _lastFpsSnap = new FpsMetricsSnapshot
         {
-            Fps = 180,
-            FrameTimeMs = 5.5,
-            OnePercentLowFps = 162,
-            MonitorRefreshHz = 180,
+            Fps = 284,
+            FrameTimeMs = 3.5,
+            OnePercentLowFps = 218,
+            MonitorRefreshHz = capMon.RefreshHz,
+            MonitorDeviceName = capMon.DeviceName,
+            TrackedProcessName = "VALORANT-Win64-Shipping",
+            IsForegroundGameActive = true,
             UsingEtw = true,
-            SourceMode = "ETW DXGI (PresentMon)",
-            RecentFrameTimesMs = new List<double> { 5.4, 5.5, 5.6, 5.5, 5.9, 5.5, 5.4, 5.6, 5.5, 5.7, 5.5, 5.4 }
+            SourceMode = "ETW DXGI/DxgKrnl (PresentMon)",
+            RecentFrameTimesMs = new List<double> { 3.4, 3.5, 3.6, 3.5, 3.9, 3.5, 3.4, 3.6, 3.5, 3.7, 3.5, 3.4 }
         };
         BuildShellAndDraw();
         UpdateLayout();

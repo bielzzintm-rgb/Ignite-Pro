@@ -19,6 +19,8 @@ public class OverlayOsdConfig
     public string LayoutMode { get; set; } = "Vertical";       // Vertical | Horizontal
     public string ColorPreset { get; set; } = "Afterburner";   // Afterburner | Ignite | NeonGreen | CleanWhite
     public string PositionPreset { get; set; } = "TopLeft";    // TopLeft | TopRight | BottomLeft | BottomRight | Custom
+    public string TargetMonitor { get; set; } = "Auto";        // Auto (follow game monitor) | \\.\DISPLAY1 | \\.\DISPLAY2 ...
+    public bool RtssMirrorEnabled { get; set; } = true;        // Mirror to RTSSSharedMemoryV2 automatically if RTSS is running
     public double CustomLeft { get; set; } = 16;
     public double CustomTop { get; set; } = 16;
     public int FontSize { get; set; } = 13;                    // 11..20
@@ -102,6 +104,8 @@ public class OverlayOsdConfig
                 else if (k == "LayoutMode" && (v == "Vertical" || v == "Horizontal")) cfg.LayoutMode = v;
                 else if (k == "ColorPreset") cfg.ColorPreset = v;
                 else if (k == "PositionPreset") cfg.PositionPreset = v;
+                else if (k == "TargetMonitor" && !string.IsNullOrWhiteSpace(v)) cfg.TargetMonitor = v;
+                else if (k == "RtssMirrorEnabled" && bool.TryParse(v, out bool bRtss)) cfg.RtssMirrorEnabled = bRtss;
                 else if (k == "CustomLeft" && double.TryParse(v, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out double cl)) cfg.CustomLeft = cl;
                 else if (k == "CustomTop" && double.TryParse(v, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out double ct)) cfg.CustomTop = ct;
                 else if (k == "FontSize" && int.TryParse(v, out int fs)) cfg.FontSize = Math.Max(11, Math.Min(20, fs));
@@ -136,6 +140,8 @@ public class OverlayOsdConfig
                 $"LayoutMode={cfg.LayoutMode}",
                 $"ColorPreset={cfg.ColorPreset}",
                 $"PositionPreset={cfg.PositionPreset}",
+                $"TargetMonitor={cfg.TargetMonitor}",
+                $"RtssMirrorEnabled={cfg.RtssMirrorEnabled}",
                 $"CustomLeft={cfg.CustomLeft.ToString(System.Globalization.CultureInfo.InvariantCulture)}",
                 $"CustomTop={cfg.CustomTop.ToString(System.Globalization.CultureInfo.InvariantCulture)}",
                 $"FontSize={cfg.FontSize}",

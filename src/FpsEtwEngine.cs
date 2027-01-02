@@ -12,19 +12,22 @@ public class FpsMetricsSnapshot
     public double OnePercentLowFps { get; set; }
     public int TrackedPid { get; set; }
     public string TrackedProcessName { get; set; } = "";
-    public string SourceMode { get; set; } = "Inativo"; // "ETW DXGI (PresentMon)" | "DWM Compositor"
+    public string SourceMode { get; set; } = "Inativo"; // "ETW DXGI/DxgKrnl (PresentMon)" | "DWM Compositor"
     public bool UsingEtw { get; set; }
+    public bool IsForegroundGameActive { get; set; }
     public double MonitorRefreshHz { get; set; } = 60;
+    public string MonitorDeviceName { get; set; } = "";
     public List<double> RecentFrameTimesMs { get; set; } = new List<double>();
 }
 
 /// <summary>
-/// Zero-DLL-Injection, 100% Riot Vanguard-safe Real-Time FPS / Frame-Time / 1% Low Engine.
-/// - Primary mode: Native Windows ETW (Microsoft-Windows-DXGI & Microsoft-Windows-D3D9 Present events),
-///   identical to Microsoft/Intel PresentMon — measures true uncapped game FPS (e.g. 200-500+ FPS),
-///   Frame Time (ms), and 1% Low FPS with ZERO hooks into game processes.
-/// - Automatic fallback: Native dwmapi.dll DwmGetCompositionTimingInfo (Pack=1) if ETW session
-///   permissions are unavailable on the current account.
+/// Zero-DLL-Injection, 100% Riot Vanguard-safe Real-Time FPS / Frame-Time / 1% Low Engine (v9.4).
+/// - Tracks DX11/DX12 (Microsoft-Windows-DXGI), DX9 (Microsoft-Windows-D3D9), AND Vulkan/OpenGL
+///   (Microsoft-Windows-DxgKrnl Present events — e.g. Minecraft, CS2 Vulkan, emulators).
+/// - Filters out shell/desktop noise (dwm, explorer, SearchHost, IgnitePro) and locks onto the
+///   foreground game PID so FPS and 1% Low are strictly accurate.
+/// - Queries real monitor Hz from Win32 EnumDisplaySettings for the active monitor (e.g. 144 Hz / 180 Hz),
+///   never defaulting to a fake 60 Hz!
 /// </summary>
 public static class FpsEtwEngine
 {
@@ -38,6 +41,14 @@ public static class FpsEtwEngine
 
     private static readonly Guid DxgiProvider = new Guid("CA11C036-0102-4A2D-A6AD-F03CFED5D3C9");
     private static readonly Guid D3d9Provider = new Guid("783ACA0A-790E-4D7F-8451-AA850511C6B9");
+    private static readonly Guid DxgKrnlProvider = new Guid("802EC45A-1E99-4B83-9920-87C98277BA9D");
+
+    private static readonly HashSet<string> ShellNoiseProcesses = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "dwm", "explorer", "SearchHost", "StartMenuExperienceHost", "ShellExperienceHost",
+        "TextInputHost", "ApplicationFrameHost", "LockApp", "SystemSettings", "IgnitePro",
+        "csrss", "winlogon", "conhost", "WidgetService", "Widgets"
+    };
 
     [StructLayout(LayoutKind.Sequential)]
     private struct WNODE_HEADER
@@ -106,7 +117,6 @@ public static class FpsEtwEngine
     private struct EVENT_RECORD
     {
         public EVENT_HEADER EventHeader;
-        // Remaining fields not needed for present timing
     }
 
     private delegate void EventRecordCallback(ref EVENT_RECORD eventRecord);
@@ -119,7 +129,7 @@ public static class FpsEtwEngine
         public long CurrentTime;
         public uint BuffersRead;
         public uint ProcessTraceMode;
-        public IntPtr CurrentEvent_Skip0; // Placeholder padding for EVENT_TRACE (88 bytes on x64)
+        public IntPtr CurrentEvent_Skip0;
         [MarshalAs(UnmanagedType.ByValArray, SizeConst = 80)] public byte[] CurrentEventPad;
         [MarshalAs(UnmanagedType.ByValArray, SizeConst = 176)] public byte[] LogfileHeaderPad;
         public IntPtr BufferCallback;
@@ -131,7 +141,6 @@ public static class FpsEtwEngine
         public IntPtr Context;
     }
 
-    // DWM Fallback (exact Pack = 1 -> 292 bytes!)
     [StructLayout(LayoutKind.Sequential, Pack = 1)]
     private struct UNSIGNED_RATIO { public uint Numerator; public uint Denominator; }
 
@@ -216,22 +225,27 @@ public static class FpsEtwEngine
 
     private static volatile bool _running;
     private static bool _etwActive;
+    private static bool _dxgKrnlEnabled;
     private static ulong _sessionHandle;
     private static ulong _openTraceHandle;
     private static Thread _etwThread;
     private static EventRecordCallback _pinnedCallback;
 
-    // Per-PID recent present QPC timestamps (keep lean, prune stale PIDs every 2s)
-    private static readonly Dictionary<uint, Queue<long>> _pidStamps = new Dictionary<uint, Queue<long>>();
-    private static readonly Dictionary<uint, List<double>> _pidFrameMs = new Dictionary<uint, List<double>>();
-    private static readonly Dictionary<uint, long> _pidLastQpc = new Dictionary<uint, long>();
+    // Separate DXGI/D3D9 vs DxgKrnl stamps per PID so a DX11/DX12 game doesn't double-count frames!
+    private static readonly Dictionary<uint, Queue<long>> _dxgiStamps = new Dictionary<uint, Queue<long>>();
+    private static readonly Dictionary<uint, List<double>> _dxgiFrameMs = new Dictionary<uint, List<double>>();
+    private static readonly Dictionary<uint, long> _dxgiLastQpc = new Dictionary<uint, long>();
+
+    private static readonly Dictionary<uint, Queue<long>> _dxgkStamps = new Dictionary<uint, Queue<long>>();
+    private static readonly Dictionary<uint, List<double>> _dxgkFrameMs = new Dictionary<uint, List<double>>();
+    private static readonly Dictionary<uint, long> _dxgkLastQpc = new Dictionary<uint, long>();
+
     private static readonly Dictionary<uint, string> _pidNameCache = new Dictionary<uint, string>();
 
-    // DWM fallback state
     private static ulong _prevDwmFrame;
     private static DateTime _prevDwmUtc = DateTime.MinValue;
     private static double _dwmLastFps;
-    private static double _monitorHz = 60;
+    private static double _dwmHz = 60;
 
     static FpsEtwEngine()
     {
@@ -250,11 +264,10 @@ public static class FpsEtwEngine
             if (_running) return;
             _running = true;
             _etwActive = false;
-            _pidStamps.Clear();
-            _pidFrameMs.Clear();
-            _pidLastQpc.Clear();
+            _dxgKrnlEnabled = false;
+            _dxgiStamps.Clear(); _dxgiFrameMs.Clear(); _dxgiLastQpc.Clear();
+            _dxgkStamps.Clear(); _dxgkFrameMs.Clear(); _dxgkLastQpc.Clear();
         }
-
         TryStartEtwSession();
     }
 
@@ -270,6 +283,7 @@ public static class FpsEtwEngine
             _sessionHandle = 0;
             _openTraceHandle = 0;
             _etwActive = false;
+            _dxgKrnlEnabled = false;
         }
 
         try { if (oHandle != 0 && oHandle != ulong.MaxValue) CloseTrace(oHandle); } catch { }
@@ -291,9 +305,9 @@ public static class FpsEtwEngine
                 Flags = WNODE_FLAG_TRACED_GUID,
                 ClientContext = 1 // QPC
             },
-            BufferSize = 64,
-            MinimumBuffers = 4,
-            MaximumBuffers = 16,
+            BufferSize = 128,
+            MinimumBuffers = 8,
+            MaximumBuffers = 32,
             FlushTimer = 1,
             LogFileMode = EVENT_TRACE_REAL_TIME_MODE,
             LoggerNameOffset = (uint)Marshal.SizeOf(typeof(EVENT_TRACE_PROPERTIES))
@@ -315,7 +329,6 @@ public static class FpsEtwEngine
         IntPtr p = AllocTraceProperties(out _);
         try
         {
-            // Stop any stale session left over from a crash
             ControlTrace(0, SessionName, p, EVENT_TRACE_CONTROL_STOP);
             Marshal.FreeHGlobal(p);
             p = AllocTraceProperties(out _);
@@ -329,10 +342,15 @@ public static class FpsEtwEngine
 
             Guid dxgi = DxgiProvider;
             Guid d3d9 = D3d9Provider;
+            Guid dxgk = DxgKrnlProvider;
+
             uint rc1 = EnableTraceEx2(hSession, ref dxgi, EVENT_CONTROL_CODE_ENABLE_PROVIDER, 4, 0, 0, 0, IntPtr.Zero);
             EnableTraceEx2(hSession, ref d3d9, EVENT_CONTROL_CODE_ENABLE_PROVIDER, 4, 0, 0, 0, IntPtr.Zero);
+            // Enable DxgKrnl Base/Present keyword (0x1) so OpenGL & Vulkan games (Minecraft, CS2 Vulkan) are also tracked!
+            uint rcK = EnableTraceEx2(hSession, ref dxgk, EVENT_CONTROL_CODE_ENABLE_PROVIDER, 4, 0x1, 0, 0, IntPtr.Zero);
+            _dxgKrnlEnabled = (rcK == 0);
 
-            if (rc1 != 0)
+            if (rc1 != 0 && rcK != 0)
             {
                 ControlTrace(hSession, SessionName, p, EVENT_TRACE_CONTROL_STOP);
                 _etwActive = false;
@@ -381,6 +399,33 @@ public static class FpsEtwEngine
         }
     }
 
+    private static void RecordStamp(Dictionary<uint, Queue<long>> stamps, Dictionary<uint, List<double>> frames, Dictionary<uint, long> lastQpc, uint pid, long qpc)
+    {
+        if (!stamps.TryGetValue(pid, out var q))
+        {
+            q = new Queue<long>(256);
+            stamps[pid] = q;
+        }
+        q.Enqueue(qpc);
+        while (q.Count > 2400) q.Dequeue();
+
+        if (lastQpc.TryGetValue(pid, out long prevQpc) && qpc > prevQpc)
+        {
+            double dtMs = (qpc - prevQpc) * QpcToMs;
+            if (dtMs > 0.15 && dtMs < 500.0)
+            {
+                if (!frames.TryGetValue(pid, out var list))
+                {
+                    list = new List<double>(160);
+                    frames[pid] = list;
+                }
+                list.Add(dtMs);
+                if (list.Count > 160) list.RemoveAt(0);
+            }
+        }
+        lastQpc[pid] = qpc;
+    }
+
     private static void OnEventRecord(ref EVENT_RECORD rec)
     {
         if (!_running) return;
@@ -389,38 +434,18 @@ public static class FpsEtwEngine
 
         ushort id = rec.EventHeader.EventDescriptor.Id;
         Guid prov = rec.EventHeader.ProviderId;
-
-        bool isPresent = (prov == DxgiProvider && (id == 42 || id == 54)) ||
-                         (prov == D3d9Provider && id == 1);
-        if (!isPresent) return;
-
         long qpc = rec.EventHeader.TimeStamp;
+
+        bool isDxgi = (prov == DxgiProvider && (id == 42 || id == 54)) || (prov == D3d9Provider && id == 1);
+        // DxgKrnl Event ID 184 = Present_Start (covers OpenGL & Vulkan on Windows 10/11!)
+        bool isDxgk = (prov == DxgKrnlProvider && id == 184);
+
+        if (!isDxgi && !isDxgk) return;
+
         lock (_lock)
         {
-            if (!_pidStamps.TryGetValue(pid, out var q))
-            {
-                q = new Queue<long>(256);
-                _pidStamps[pid] = q;
-            }
-            q.Enqueue(qpc);
-            // Keep roughly 1.5s of stamps max (cap 2000 for 1000+ FPS menus)
-            while (q.Count > 2000) q.Dequeue();
-
-            if (_pidLastQpc.TryGetValue(pid, out long prevQpc) && qpc > prevQpc)
-            {
-                double dtMs = (qpc - prevQpc) * QpcToMs;
-                if (dtMs > 0.2 && dtMs < 500.0)
-                {
-                    if (!_pidFrameMs.TryGetValue(pid, out var list))
-                    {
-                        list = new List<double>(140);
-                        _pidFrameMs[pid] = list;
-                    }
-                    list.Add(dtMs);
-                    if (list.Count > 140) list.RemoveAt(0);
-                }
-            }
-            _pidLastQpc[pid] = qpc;
+            if (isDxgi) RecordStamp(_dxgiStamps, _dxgiFrameMs, _dxgiLastQpc, pid, qpc);
+            else RecordStamp(_dxgkStamps, _dxgkFrameMs, _dxgkLastQpc, pid, qpc);
         }
     }
 
@@ -434,28 +459,87 @@ public static class FpsEtwEngine
         return avgWorstMs > 0 ? 1000.0 / avgWorstMs : 0;
     }
 
-    public static FpsMetricsSnapshot ReadSnapshot()
+    private static void PruneAndPick(
+        Dictionary<uint, Queue<long>> stamps,
+        Dictionary<uint, List<double>> frames,
+        Dictionary<uint, long> lastQpc,
+        uint fgPid, long nowQpc, long oneSecTicks, long staleTicks,
+        out uint bestPid, out int bestCount, out List<double> bestFrames)
     {
-        // Always update monitor refresh & DWM fallback sample
+        bestPid = 0; bestCount = 0; bestFrames = null;
+        var toRemove = new List<uint>();
+
+        foreach (var kv in stamps)
+        {
+            var q = kv.Value;
+            while (q.Count > 0 && (nowQpc - q.Peek()) > oneSecTicks)
+                q.Dequeue();
+
+            if (q.Count == 0 && (!lastQpc.TryGetValue(kv.Key, out long lp) || (nowQpc - lp) > staleTicks))
+            {
+                toRemove.Add(kv.Key);
+                continue;
+            }
+
+            if (q.Count < 2) continue;
+
+            // Foreground window ALWAYS wins if actively presenting!
+            if (kv.Key == fgPid)
+            {
+                bestPid = kv.Key;
+                bestCount = q.Count;
+                break;
+            }
+
+            // Otherwise skip desktop shell noise so we don't confuse Windows Explorer/DWM with a game
+            string pname = ResolveProcessNameUnlocked(kv.Key);
+            if (ShellNoiseProcesses.Contains(pname)) continue;
+
+            if (q.Count > bestCount)
+            {
+                bestPid = kv.Key;
+                bestCount = q.Count;
+            }
+        }
+
+        foreach (var dead in toRemove)
+        {
+            stamps.Remove(dead);
+            frames.Remove(dead);
+            lastQpc.Remove(dead);
+            _pidNameCache.Remove(dead);
+        }
+
+        if (bestPid != 0 && frames.TryGetValue(bestPid, out var fl) && fl.Count > 0)
+            bestFrames = fl.ToList();
+    }
+
+    public static FpsMetricsSnapshot ReadSnapshot(string targetMonitorSetting = "Auto")
+    {
         SampleDwmTiming();
+
+        IntPtr fgHwnd = IntPtr.Zero;
+        uint fgPid = 0;
+        try
+        {
+            fgHwnd = GetForegroundWindow();
+            if (fgHwnd != IntPtr.Zero) GetWindowThreadProcessId(fgHwnd, out fgPid);
+        }
+        catch { }
+
+        var mon = DisplayMonitorHelper.ResolveTargetMonitor(targetMonitorSetting, fgHwnd);
+        double realHz = mon != null && mon.RefreshHz > 1 ? mon.RefreshHz : _dwmHz;
 
         var snap = new FpsMetricsSnapshot
         {
-            MonitorRefreshHz = _monitorHz,
+            MonitorRefreshHz = realHz,
+            MonitorDeviceName = mon?.DeviceName ?? "",
             UsingEtw = _etwActive,
-            SourceMode = _etwActive ? "ETW DXGI (PresentMon)" : "DWM Compositor"
+            SourceMode = _etwActive ? (_dxgKrnlEnabled ? "ETW DXGI/DxgKrnl (PresentMon)" : "ETW DXGI (PresentMon)") : "Monitor / DWM"
         };
 
         if (_etwActive)
         {
-            uint fgPid = 0;
-            try
-            {
-                IntPtr fg = GetForegroundWindow();
-                if (fg != IntPtr.Zero) GetWindowThreadProcessId(fg, out fgPid);
-            }
-            catch { }
-
             long nowQpc = Stopwatch.GetTimestamp();
             long oneSecTicks = (long)(1000.0 / QpcToMs);
             long staleTicks = (long)(3000.0 / QpcToMs);
@@ -466,59 +550,46 @@ public static class FpsEtwEngine
 
             lock (_lock)
             {
-                var toRemove = new List<uint>();
-                foreach (var kv in _pidStamps)
+                PruneAndPick(_dxgiStamps, _dxgiFrameMs, _dxgiLastQpc, fgPid, nowQpc, oneSecTicks, staleTicks,
+                    out uint dxPid, out int dxCnt, out List<double> dxFr);
+                PruneAndPick(_dxgkStamps, _dxgkFrameMs, _dxgkLastQpc, fgPid, nowQpc, oneSecTicks, staleTicks,
+                    out uint dkPid, out int dkCnt, out List<double> dkFr);
+
+                // Prefer DXGI/D3D9 for the foreground PID (cleaner), else DxgKrnl (Vulkan/OpenGL)!
+                if (dxPid == fgPid && dxCnt >= 2)
                 {
-                    var q = kv.Value;
-                    while (q.Count > 0 && (nowQpc - q.Peek()) > oneSecTicks)
-                        q.Dequeue();
-
-                    if (q.Count == 0 && (!_pidLastQpc.TryGetValue(kv.Key, out long lp) || (nowQpc - lp) > staleTicks))
-                    {
-                        toRemove.Add(kv.Key);
-                        continue;
-                    }
-
-                    // Prefer focused foreground window if it's actively presenting frames!
-                    if (kv.Key == fgPid && q.Count >= 2)
-                    {
-                        chosenPid = kv.Key;
-                        chosenCount = q.Count;
-                        break;
-                    }
-                    if (q.Count > chosenCount)
-                    {
-                        chosenPid = kv.Key;
-                        chosenCount = q.Count;
-                    }
+                    chosenPid = dxPid; chosenCount = dxCnt; chosenFrames = dxFr;
                 }
-                foreach (var dead in toRemove)
+                else if (dkPid == fgPid && dkCnt >= 2)
                 {
-                    _pidStamps.Remove(dead);
-                    _pidFrameMs.Remove(dead);
-                    _pidLastQpc.Remove(dead);
-                    _pidNameCache.Remove(dead);
+                    chosenPid = dkPid; chosenCount = dkCnt; chosenFrames = dkFr;
                 }
-
-                if (chosenPid != 0 && _pidFrameMs.TryGetValue(chosenPid, out var fl) && fl.Count > 0)
-                    chosenFrames = fl.ToList();
+                else if (dxPid != 0 && dxCnt >= dkCnt)
+                {
+                    chosenPid = dxPid; chosenCount = dxCnt; chosenFrames = dxFr;
+                }
+                else if (dkPid != 0)
+                {
+                    chosenPid = dkPid; chosenCount = dkCnt; chosenFrames = dkFr;
+                }
             }
 
-            if (chosenPid != 0 && chosenCount > 0)
+            if (chosenPid != 0 && chosenCount >= 2)
             {
+                string procName = ResolveProcessName(chosenPid);
                 snap.TrackedPid = (int)chosenPid;
-                snap.TrackedProcessName = ResolveProcessName(chosenPid);
+                snap.TrackedProcessName = procName;
+                snap.IsForegroundGameActive = (chosenPid == fgPid) && !ShellNoiseProcesses.Contains(procName);
                 snap.Fps = chosenCount;
                 if (chosenFrames != null && chosenFrames.Count > 0)
                 {
                     var tail = chosenFrames.Skip(Math.Max(0, chosenFrames.Count - 48)).ToList();
                     snap.RecentFrameTimesMs = tail;
                     snap.FrameTimeMs = tail.Average();
-                    // Refine FPS from exact QPC frame delta when stable
                     if (snap.FrameTimeMs > 0.2)
                     {
                         double fromFt = 1000.0 / snap.FrameTimeMs;
-                        if (Math.Abs(fromFt - snap.Fps) < Math.Max(15, snap.Fps * 0.35))
+                        if (Math.Abs(fromFt - snap.Fps) < Math.Max(18, snap.Fps * 0.35))
                             snap.Fps = fromFt;
                     }
                     snap.OnePercentLowFps = ComputeOnePercentLow(chosenFrames);
@@ -532,20 +603,17 @@ public static class FpsEtwEngine
             }
         }
 
-        // Fallback when desktop is idle or ETW unavailable: show DWM compositor present rate cleanly
-        snap.Fps = _dwmLastFps;
-        snap.FrameTimeMs = _dwmLastFps > 0.5 ? 1000.0 / _dwmLastFps : 0;
-        snap.OnePercentLowFps = _dwmLastFps;
-        snap.TrackedProcessName = "Desktop / DWM";
+        // Idle desktop fallback: report real active monitor Hz (never fake 60 Hz!)
+        snap.Fps = _dwmLastFps > 1 ? Math.Min(realHz, _dwmLastFps) : 0;
+        snap.FrameTimeMs = snap.Fps > 0.5 ? 1000.0 / snap.Fps : (realHz > 0 ? 1000.0 / realHz : 0);
+        snap.OnePercentLowFps = snap.Fps;
+        snap.TrackedProcessName = $"Desktop ({realHz:0} Hz)";
         return snap;
     }
 
-    private static string ResolveProcessName(uint pid)
+    private static string ResolveProcessNameUnlocked(uint pid)
     {
-        lock (_lock)
-        {
-            if (_pidNameCache.TryGetValue(pid, out var cached)) return cached;
-        }
+        if (_pidNameCache.TryGetValue(pid, out var cached)) return cached;
         string name = "PID " + pid;
         try
         {
@@ -553,8 +621,13 @@ public static class FpsEtwEngine
                 name = p.ProcessName;
         }
         catch { }
-        lock (_lock) _pidNameCache[pid] = name;
+        _pidNameCache[pid] = name;
         return name;
+    }
+
+    private static string ResolveProcessName(uint pid)
+    {
+        lock (_lock) return ResolveProcessNameUnlocked(pid);
     }
 
     private static void SampleDwmTiming()
@@ -565,7 +638,7 @@ public static class FpsEtwEngine
             if (DwmGetCompositionTimingInfo(IntPtr.Zero, ref t) == 0)
             {
                 if (t.rateRefresh.Denominator > 0)
-                    _monitorHz = Math.Round((double)t.rateRefresh.Numerator / t.rateRefresh.Denominator, 1);
+                    _dwmHz = Math.Round((double)t.rateRefresh.Numerator / t.rateRefresh.Denominator, 1);
 
                 var now = DateTime.UtcNow;
                 if (_prevDwmUtc != DateTime.MinValue)
@@ -574,7 +647,7 @@ public static class FpsEtwEngine
                     if (sec >= 0.35 && t.cFrame >= _prevDwmFrame)
                     {
                         double raw = (t.cFrame - _prevDwmFrame) / sec;
-                        _dwmLastFps = Math.Min(_monitorHz > 0 ? _monitorHz : 240, raw);
+                        _dwmLastFps = Math.Min(_dwmHz > 0 ? _dwmHz : 240, raw);
                         _prevDwmFrame = t.cFrame;
                         _prevDwmUtc = now;
                     }

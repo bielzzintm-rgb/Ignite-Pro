@@ -221,11 +221,129 @@ public static class TelemetryEngine
 
     private static List<PerformanceCounter> _cachedGpuVramCounters;
     private static bool _gpuVramCountersInit;
-    private static DateTime _lastGpuEngineWmiUtc = DateTime.MinValue;
+    private static List<PerformanceCounter> _cachedGpu3dCounters;
+    private static DateTime _lastGpuCountersRefreshUtc = DateTime.MinValue;
+    private static DateTime _lastGpuSampleUtc = DateTime.MinValue;
     private static double _cachedGpuUsagePct = double.NaN;
     private static DateTime _lastAcpiTempUtc = DateTime.MinValue;
     private static double _cachedCpuTempC = double.NaN;
     private static string _cachedCpuTempSource = "Sensor indisponível";
+
+    // Native Win32 GetSystemTimes (zero overhead, 100% accurate CPU% on AMD Ryzen Zen/Zen+ where % Processor Utility gets stuck!)
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetSystemTimes(out ulong idleTime, out ulong kernelTime, out ulong userTime);
+
+    private static ulong _prevSysIdle, _prevSysKernel, _prevSysUser;
+    private static bool _hasPrevSysTimes;
+    private static double _lastRealCpuPct = double.NaN;
+
+    private static double ReadAccurateSystemCpuPercent()
+    {
+        try
+        {
+            if (GetSystemTimes(out ulong idle, out ulong kernel, out ulong user))
+            {
+                if (_hasPrevSysTimes)
+                {
+                    ulong dIdle = idle >= _prevSysIdle ? idle - _prevSysIdle : 0;
+                    ulong dKernel = kernel >= _prevSysKernel ? kernel - _prevSysKernel : 0;
+                    ulong dUser = user >= _prevSysUser ? user - _prevSysUser : 0;
+                    ulong total = dKernel + dUser;
+                    if (total > 50000) // >= 5ms elapsed
+                    {
+                        double busy = total >= dIdle ? (double)(total - dIdle) : 0.0;
+                        _lastRealCpuPct = Math.Max(0.0, Math.Min(100.0, 100.0 * busy / total));
+                        _prevSysIdle = idle;
+                        _prevSysKernel = kernel;
+                        _prevSysUser = user;
+                    }
+                }
+                else
+                {
+                    _prevSysIdle = idle;
+                    _prevSysKernel = kernel;
+                    _prevSysUser = user;
+                    _hasPrevSysTimes = true;
+                }
+            }
+        }
+        catch { }
+        return _lastRealCpuPct;
+    }
+
+    private static string FormatAdapterLuidToken(long luid)
+    {
+        if (luid == 0) return "";
+        uint lo = (uint)(luid & 0xFFFFFFFFL);
+        uint hi = (uint)((ulong)luid >> 32);
+        return $"luid_0x{hi:X8}_0x{lo:X8}";
+    }
+
+    private static double ReadFastGpu3dUtilizationPercent()
+    {
+        try
+        {
+            var now = DateTime.UtcNow;
+            // Rebuild PDH GPU Engine instances every 12s to pick up newly launched games without overhead
+            if (_cachedGpu3dCounters == null || (now - _lastGpuCountersRefreshUtc).TotalSeconds >= 12)
+            {
+                _lastGpuCountersRefreshUtc = now;
+                var old = _cachedGpu3dCounters;
+                var next = new List<PerformanceCounter>();
+                string luidTok = FormatAdapterLuidToken(_gpuAdapterLuid);
+                var cat = new PerformanceCounterCategory("GPU Engine");
+                var names = cat.GetInstanceNames();
+                foreach (var inst in names)
+                {
+                    if (inst.IndexOf("engtype_3D", StringComparison.OrdinalIgnoreCase) < 0 &&
+                        inst.IndexOf("engtype_Compute", StringComparison.OrdinalIgnoreCase) < 0 &&
+                        inst.IndexOf("engtype_VideoDecode", StringComparison.OrdinalIgnoreCase) < 0)
+                        continue;
+                    if (!string.IsNullOrEmpty(luidTok) && inst.IndexOf(luidTok, StringComparison.OrdinalIgnoreCase) < 0)
+                        continue;
+                    try
+                    {
+                        var c = new PerformanceCounter("GPU Engine", "Utilization Percentage", inst, true);
+                        c.NextValue();
+                        next.Add(c);
+                    }
+                    catch { }
+                }
+                _cachedGpu3dCounters = next;
+                if (old != null)
+                {
+                    foreach (var c in old) { try { c.Dispose(); } catch { } }
+                }
+                // Wait for next tick after warm-up if we already had a reading
+                if (!double.IsNaN(_cachedGpuUsagePct)) return _cachedGpuUsagePct;
+            }
+
+            if ((now - _lastGpuSampleUtc).TotalMilliseconds < 700 && !double.IsNaN(_cachedGpuUsagePct))
+                return _cachedGpuUsagePct;
+
+            _lastGpuSampleUtc = now;
+            if (_cachedGpu3dCounters != null && _cachedGpu3dCounters.Count > 0)
+            {
+                double sum3d = 0, sumCompute = 0, sumVideo = 0;
+                foreach (var c in _cachedGpu3dCounters)
+                {
+                    try
+                    {
+                        float v = c.NextValue();
+                        if (v <= 0) continue;
+                        string n = c.InstanceName;
+                        if (n.IndexOf("engtype_3D", StringComparison.OrdinalIgnoreCase) >= 0) sum3d += v;
+                        else if (n.IndexOf("engtype_Compute", StringComparison.OrdinalIgnoreCase) >= 0) sumCompute += v;
+                        else sumVideo += v;
+                    }
+                    catch { }
+                }
+                _cachedGpuUsagePct = Math.Max(0.0, Math.Min(100.0, Math.Max(sum3d, Math.Max(sumCompute, sumVideo))));
+            }
+        }
+        catch { }
+        return _cachedGpuUsagePct;
+    }
 
     private static readonly HashSet<string> KnownGameExeNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
@@ -269,8 +387,14 @@ public static class TelemetryEngine
             {
                 _gpuVramCountersInit = true;
                 _cachedGpuVramCounters = new List<PerformanceCounter>();
+                string luidTok = FormatAdapterLuidToken(_gpuAdapterLuid);
                 var cat = new PerformanceCounterCategory("GPU Adapter Memory");
-                foreach (var inst in cat.GetInstanceNames())
+                var allInst = cat.GetInstanceNames();
+                var matched = !string.IsNullOrEmpty(luidTok)
+                    ? allInst.Where(n => n.IndexOf(luidTok, StringComparison.OrdinalIgnoreCase) >= 0).ToArray()
+                    : allInst;
+                if (matched.Length == 0) matched = allInst;
+                foreach (var inst in matched)
                 {
                     try
                     {
@@ -534,11 +658,15 @@ public static class TelemetryEngine
         }
         catch { }
 
-        // 1. CPU Usage & Real Dynamic Boost Clock (PDH % Processor Performance * BaseClock)
+        // 1. CPU Usage (Native Win32 GetSystemTimes — exact on Ryzen & Intel!) & Real Dynamic Boost Clock
         try
         {
-            if (_cpuTotalCounter != null)
+            double sysCpu = ReadAccurateSystemCpuPercent();
+            if (!double.IsNaN(sysCpu))
+                snap.CpuUsagePercent = sysCpu;
+            else if (_cpuTotalCounter != null)
                 snap.CpuUsagePercent = Math.Max(0, Math.Min(100, _cpuTotalCounter.NextValue()));
+
             if (_cpuPerfCounter != null && _baseClockMhz > 0)
             {
                 float perfPct = _cpuPerfCounter.NextValue();
@@ -639,26 +767,8 @@ public static class TelemetryEngine
             snap.GpuFanRpm = gFan;
             snap.GpuPowerWatts = gPower;
 
-            // Throttle WMI GPUEngine query to once every 6s to prevent wmiprvse.exe DPC/CPU spikes (zero stutter!)
-            if ((DateTime.UtcNow - _lastGpuEngineWmiUtc).TotalSeconds >= 6)
-            {
-                _lastGpuEngineWmiUtc = DateTime.UtcNow;
-                using (var s = new ManagementObjectSearcher("SELECT Name, UtilizationPercentage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine"))
-                {
-                    var groups = new Dictionary<string, double>();
-                    foreach (ManagementObject o in s.Get())
-                    {
-                        string n = o["Name"]?.ToString() ?? "";
-                        int engIdx = n.IndexOf("engtype_", StringComparison.OrdinalIgnoreCase);
-                        string key = engIdx >= 0 ? n.Substring(engIdx) : "3D";
-                        double val = Convert.ToDouble(o["UtilizationPercentage"]);
-                        if (!groups.ContainsKey(key)) groups[key] = 0;
-                        groups[key] += val;
-                    }
-                    if (groups.Count > 0) _cachedGpuUsagePct = Math.Min(100.0, groups.Values.Max());
-                }
-            }
-            snap.GpuUsagePercent = _cachedGpuUsagePct;
+            // Fast, LUID-filtered PDH GPU 3D/Compute/Video utilization (zero WMI stutter, 1s live accuracy!)
+            snap.GpuUsagePercent = ReadFastGpu3dUtilizationPercent();
         }
         catch { }
 

@@ -241,14 +241,17 @@ class Checks
         Check(AllowedElevationActions.Contains("live_hags") && AllowedElevationActions.Contains("live_net_usb"),
             "Modo Live: Broker elevado autoriza apenas ações estritas live_hags e live_net_usb");
 
-        // --- Ignite Pro 9.3 Overlay OSD & Pro Features Tests ---
-        Check(Rules.AppVersion == "9.3.0.0" && Rules.DisplayVersion == "9.3",
-            "Versão 9.3: Metadados atualizados para Ignite Pro 9.3 (" + Rules.AppVersion + ")");
-        Check(UpdateService.IsNewerVersion("8.0.2.0", "9.3.0.0") && UpdateService.IsNewerVersion("9.2.0.0", "9.3.0.0") && !UpdateService.IsNewerVersion("9.3.0.0", "9.2.0.0"),
-            "Updater 9.3: Atualiza diretamente da v8.0.2.0 ou v9.2.0.0 para v9.3.0.0 sem downgrade");
+        // --- Ignite Pro 9.4 Overlay OSD v2 & Pro Features Tests ---
+        Check(Rules.AppVersion == "9.4.0.0" && Rules.DisplayVersion == "9.4",
+            "Versão 9.4: Metadados atualizados para Ignite Pro 9.4 (" + Rules.AppVersion + ")");
+        Check(UpdateService.IsNewerVersion("8.0.2.0", "9.4.0.0") && UpdateService.IsNewerVersion("9.3.0.0", "9.4.0.0") && !UpdateService.IsNewerVersion("9.4.0.0", "9.3.0.0"),
+            "Updater 9.4: Atualiza diretamente da v8.0.2.0 ou v9.3.0.0 para v9.4.0.0 sem downgrade");
         var sampleFt = Enumerable.Repeat(5.0, 99).Concat(new[] { 10.0 }).ToList();
         Check(Math.Abs(FpsEtwEngine.ComputeOnePercentLow(sampleFt) - 100.0) < 0.1,
-            "Overlay OSD v9.3: Cálculo preciso de 1% Low FPS (99th percentile frametime)");
+            "Overlay OSD v9.4: Cálculo preciso de 1% Low FPS (99th percentile frametime)");
+        var detectedMons = DisplayMonitorHelper.GetAllMonitors();
+        Check(detectedMons.Count >= 1 && detectedMons[0].RefreshHz >= 30 && detectedMons[0].Width >= 640,
+            $"Overlay OSD v9.4: Detecta monitores e Hz reais via Win32 EnumDisplaySettings ({detectedMons.Count} monitor(es), Principal {detectedMons[0].RefreshHz} Hz)");
         Check(AllowedElevationActions.Contains("cpu_overboost") && AllowedElevationActions.Contains("win_update"),
             "Broker v9.2: Autoriza estritamente ações opcionais cpu_overboost e win_update");
         Check(Rules.Services.Count >= 30 && Rules.RecommendedUselessServices.Contains("DPS") &&
